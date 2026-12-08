@@ -1,0 +1,42 @@
+# Dependencies and package manager
+node_modules
+.pnpm-store
+
+# Build output
+dist
+.next
+out
+*.tsbuildinfo
+next-env.d.ts
+apps/api/src/generated
+
+# Tests
+coverage
+playwright-report
+test-results
+blob-report
+playwright/.cache
+
+# Generated demo data (samples/generate-large.mjs)
+samples/customers-100k.csv
+
+# Env files (only the example is committed)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+# Local tool state
+.claude/settings.local.json
+.devswarm-temp/
