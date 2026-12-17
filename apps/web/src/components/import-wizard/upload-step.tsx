@@ -85,7 +85,7 @@ function DropZone({ orgId, datasetId, describedBy, announce, onUploaded, onMissi
     setUploading(file.name);
     announce(`Uploading ${file.name}...`);
     try {
-      const res = await api<UploadResult>(apiPath`/orgs/${orgId}/imports`, { method: "POST", body, signal: abort.signal });
+      const res = await api<UploadResult>(apiPath`/orgs/${orgId}/imports`, { method: "POST", body, signal: abort.signal, direct: true });
       setUploading(null);
       onUploaded(res);
     } catch (err) {

@@ -28,17 +28,23 @@ export function apiPath(strings: TemplateStringsArray, ...values: string[]): str
 type ApiInit = RequestInit & {
   /** Default true. Pages that render the logged-out state themselves (invite, `/`, login) turn it off. */
   redirectOn401?: boolean;
+  /** Skip the rewrite and call the API origin itself (CORS). Only the upload: Next caps the bodies it proxies. */
+  direct?: boolean;
 };
+
+/** Inlined at build time, so set it before `next build`. Must be same-site with the web app (the session cookie is Lax). */
+const API_ORIGIN = process.env.NEXT_PUBLIC_API_ORIGIN || "http://localhost:4000";
 
 /** Calls the API through the Next `/api` rewrite. String bodies are sent as JSON. 204 resolves to undefined. */
 export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
-  const { redirectOn401 = true, ...rest } = init;
+  const { redirectOn401 = true, direct = false, ...rest } = init;
   const headers = new Headers(rest.headers);
   if (typeof rest.body === "string" && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
 
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { ...rest, headers, credentials: "same-origin" });
+    const url = `${direct ? API_ORIGIN : ""}/api${path}`;
+    res = await fetch(url, { ...rest, headers, credentials: direct ? "include" : "same-origin" });
   } catch {
     throw new ApiError(0, "NETWORK_ERROR", "Network request failed");
   }

@@ -10,7 +10,18 @@ function int(name: string, fallback: number): number {
   return n;
 }
 
+// The web app's exact origin: the only one allowed to POST the upload straight to the API (CORS + Sec-Fetch-Site).
+function webOrigin(): string {
+  const raw = env.WEB_ORIGIN || (env.NODE_ENV === "production" ? "" : "http://localhost:3000");
+  if (!raw) throw new Error("WEB_ORIGIN is required in production");
+  if (!URL.canParse(raw) || new URL(raw).origin !== raw) throw new Error("WEB_ORIGIN must be an origin like https://app.example.com");
+  return raw;
+}
+
 export const config = {
+  webOrigin: webOrigin(),
+  // Set when web and api are on different hosts (app.x and api.x), so the session cookie reaches both.
+  cookieDomain: env.COOKIE_DOMAIN || undefined,
   importMaxFileBytes: int("IMPORT_MAX_FILE_BYTES", 20971520),
   importMaxRows: int("IMPORT_MAX_ROWS", 100000),
   importBatchSize: int("IMPORT_BATCH_SIZE", 500),
@@ -34,6 +45,10 @@ export const config = {
   authIpRateLimit: 60,
   // per minute per user: each preview is an S3 GET plus pipeline work on 20 rows
   previewRateLimit: 30,
+  // per minute per user: each upload streams up to importMaxFileBytes into S3
+  uploadRateLimit: 10,
+  // per minute per user, on invite create and on invite accept (each sends or burns a token lookup)
+  inviteRateLimit: 10,
   // per minute per user: each failed-rows CSV download holds an S3 socket while it streams
   csvRateLimit: 10,
   // hard ceiling on one failed-rows CSV stream, however slowly the client reads

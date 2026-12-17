@@ -9,6 +9,9 @@ RUN pnpm install --frozen-lockfile --filter @databridge/web...
 COPY apps/web apps/web
 ARG API_URL=http://localhost:4000
 ENV API_URL=$API_URL
+# The API origin as the browser sees it (the upload goes there directly), inlined into the client bundle
+ARG NEXT_PUBLIC_API_ORIGIN=http://localhost:4000
+ENV NEXT_PUBLIC_API_ORIGIN=$NEXT_PUBLIC_API_ORIGIN
 RUN pnpm --filter @databridge/web build
 
 FROM node:22-alpine

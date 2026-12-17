@@ -152,6 +152,48 @@ describe("auth", () => {
     }
   });
 
+  it("cookie gets the COOKIE_DOMAIN on set and clear", async () => {
+    config.cookieDomain = "example.test";
+    try {
+      const reg = await http()
+        .post("/api/auth/register")
+        .send({ email: "dom@example.com", password: "password123", name: "Dom" })
+        .expect(201);
+      const set = ([] as string[]).concat(reg.headers["set-cookie"] ?? []).find((c) => c.startsWith("db_session="));
+      expect(set).toMatch(/; Domain=example\.test/);
+      const out = await http().post("/api/auth/logout").set("Cookie", set!.split(";")[0]).expect(204);
+      const cleared = ([] as string[]).concat(out.headers["set-cookie"] ?? []).find((c) => c.startsWith("db_session="));
+      expect(cleared).toMatch(/; Domain=example\.test/);
+    } finally {
+      config.cookieDomain = undefined;
+    }
+  });
+
+  // Only the upload route accepts same-site (from WEB_ORIGIN); every other route still wants same-origin.
+  it.each(["same-site", "cross-site"])("a %s POST to a body-less route is 403 and does nothing", async (site) => {
+    const { agent, user } = await registerUser(t.app);
+    const res = await agent.post("/api/auth/logout").set("Sec-Fetch-Site", site).set("Origin", config.webOrigin).expect(403);
+    expect(res.body.code).toBe("FORBIDDEN_ORIGIN");
+    expect(await t.prisma.session.count({ where: { userId: user.id } })).toBe(1);
+    await agent.post("/api/auth/logout").set("Sec-Fetch-Site", "same-origin").expect(204);
+  });
+
+  it("login purges the user's expired sessions only", async () => {
+    const { user } = await registerUser(t.app, { email: "old@example.com", password: "password123" });
+    const { user: other } = await registerUser(t.app);
+    const past = new Date(Date.now() - 1000);
+    await t.prisma.session.createMany({
+      data: [
+        { userId: user.id, tokenHash: "expired-1", expiresAt: past },
+        { userId: other.id, tokenHash: "expired-2", expiresAt: past },
+      ],
+    });
+    await http().post("/api/auth/login").send({ email: "old@example.com", password: "password123" }).expect(200);
+    expect(await t.prisma.session.count({ where: { userId: user.id } })).toBe(2); // register + login
+    expect(await t.prisma.session.count({ where: { userId: user.id, expiresAt: { lt: new Date() } } })).toBe(0);
+    expect(await t.prisma.session.count({ where: { userId: other.id } })).toBe(2);
+  });
+
   describe("throttling", () => {
     // Each case gets a fresh app (fresh in-memory throttle storage) with the real limits.
     async function withLimits(limits: { perKey: number; perIp: number }, fn: (http: () => request.Agent) => Promise<void>) {

@@ -81,8 +81,13 @@ export const toImportListItem = ({ dataset, ...r }: Prisma.ImportGetPayload<{ se
 
 const fieldSelect = { id: true, key: true, label: true, type: true, required: true, unique: true } as const;
 
-/** Prefixes ' to a cell a spreadsheet would run as a formula; plain numbers such as -5 or +3.2 pass through. */
-export const csvSafe = (c: string) => (/^[=+\-@\t\r]/.test(c) && !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(c) ? `'${c}` : c);
+// ponytail: whether spreadsheets evaluate the full-width = + - @ (U+FF1D, U+FF0B, U+FF0D, U+FF20) or a
+// formula after leading whitespace is unconfirmed; the rule is deliberately broad. Narrow it once Excel,
+// LibreOffice and Sheets are checked.
+const FORMULA_START = /^\s*[=+\-@＝＋－＠]|^[\t\r]/;
+const PLAIN_NUMBER = /^ *[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+/** Prefixes ' to a cell a spreadsheet would run as a formula; plain numbers such as -5, +3.2 or " -5" pass through. */
+export const csvSafe = (c: string) => (FORMULA_START.test(c) && !PLAIN_NUMBER.test(c) ? `'${c}` : c);
 
 export const importFileKey = (orgId: string, importId: string) => `orgs/${orgId}/imports/${importId}.csv`;
 

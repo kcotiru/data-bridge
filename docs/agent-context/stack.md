@@ -54,7 +54,7 @@ Host ports: Postgres 5433, Redis 6380, MinIO 9000 (console 9001), API 4000, web 
 
 - Layout: `apps/api` (Nest; `src/main.ts` HTTP, `src/worker.ts` BullMQ worker on queue `imports`, both boot `AppModule`), `apps/web` (Next.js App Router with `src/`). Pure pipeline code will live in `apps/api/src/pipeline` (no Nest imports). No shared package.
 - API: global prefix `api`; `GET /api/health` runs `SELECT 1` through Prisma. Prisma client is generated into `apps/api/src/generated/prisma` (gitignored) with the `prisma-client` generator and the `@prisma/adapter-pg` driver adapter; connection URL is in `prisma.config.ts`, not the schema.
-- Web: `/api/*` is rewritten to `API_URL` (default `http://localhost:4000`; baked in at build time, so Docker passes it as a build arg). The browser only talks to Next.
+- Web: `/api/*` is rewritten to `API_URL` (default `http://localhost:4000`; baked in at build time, so Docker passes it as a build arg). The browser only talks to Next, except the CSV upload, which `api(..., { direct: true })` posts straight to `NEXT_PUBLIC_API_ORIGIN` (default `http://localhost:4000`, also baked in at build time) because Next caps the bodies it proxies.
 - Naming: files kebab-case, `*.controller.ts`, `*.service.ts`, `*.module.ts`; React components PascalCase in kebab-case files.
 - Styling: Tailwind v4 plus stock shadcn components per `design-system.md`. Add components with `pnpm dlx shadcn@latest add <name>` in `apps/web`.
 - Validation: zod everywhere (forms via react-hook-form + @hookform/resolvers; API via a small zod pipe).
