@@ -6,3 +6,279 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// ponytail: foreign keys whose parent is never deleted in the MVP (User, Organization)
+// are not indexed on their own: Session.userId, User.lastOrgId, Invitation.orgId and
+// every *ById column. Add those indexes if user or org deletion ships, or a query starts
+// filtering on them.
+//
+// Record, MappingTemplate and Import reference Dataset by (orgId, datasetId), so their
+// denormalized orgId always equals the dataset's org; they cascade from Organization
+// through Dataset.
+//
+// Only in the migrations (Prisma cannot express them here): the partial unique index
+// "Invitation_orgId_email_pending_key" (one PENDING invitation per org and email) and the
+// CHECK constraints "User_email_lowercase_check" and "Invitation_email_lowercase_check"
+// (init), and "Dataset_recordCount_nonnegative_check" (dataset_record_count).
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+enum FieldType {
+  STRING
+  NUMBER
+  EMAIL
+  DATE
+  BOOLEAN
+}
+
+enum ImportStatus {
+  DRAFT
+  VALIDATING
+  VALIDATED
+  PENDING
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+  CANCELLED
+}
+
+enum ErrorType {
+  REQUIRED_MISSING
+  INVALID_EMAIL
+  INVALID_NUMBER
+  INVALID_DATE
+  INVALID_BOOLEAN
+  TYPE_MISMATCH
+  DUPLICATE_IN_FILE
+  UNIQUE_VIOLATION
+  MALFORMED_ROW
+}
+
+enum ErrorPhase {
+  VALIDATION
+  IMPORT
+}
+
+model User {
+  id           String   @id @default(uuid(7))
+  email        String   @unique // stored lowercase
+  name         String
+  passwordHash String
+  lastOrgId    String?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  lastOrg             Organization?     @relation(fields: [lastOrgId], references: [id], onDelete: SetNull)
+  sessions            Session[]
+  memberships         Membership[]
+  invitationsSent     Invitation[]      @relation("InvitedBy")
+  invitationsAccepted Invitation[]      @relation("AcceptedBy")
+  mappingTemplates    MappingTemplate[]
+  imports             Import[]
+}
+
+model Session {
+  id        String   @id @default(uuid(7))
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Organization {
+  id        String   @id @default(uuid(7))
+  name      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  lastUsedBy  User[]
+  memberships Membership[]
+  invitations Invitation[]
+  datasets    Dataset[]
+}
+
+model Membership {
+  userId    String
+  orgId     String
+  role      Role
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org  Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  // Primary key rather than @@unique, so the table has one; the Prisma accessor is the same (userId_orgId).
+  @@id([userId, orgId])
+  @@index([orgId])
+}
+
+model Invitation {
+  id           String           @id @default(uuid(7))
+  orgId        String
+  email        String
+  role         Role
+  tokenHash    String           @unique
+  status       InvitationStatus @default(PENDING)
+  invitedById  String
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+  expiresAt    DateTime         @db.Timestamptz(3)
+  acceptedAt   DateTime?        @db.Timestamptz(3)
+  acceptedById String?
+
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invitedBy  User         @relation("InvitedBy", fields: [invitedById], references: [id])
+  acceptedBy User?        @relation("AcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+}
+
+model Dataset {
+  id          String   @id @default(uuid(7))
+  orgId       String
+  name        String
+  description String?
+  // Maintained by the import job: incremented inside each batch transaction (Task 11).
+  recordCount Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  org              Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  fields           DatasetField[]
+  records          Record[]
+  mappingTemplates MappingTemplate[]
+  imports          Import[]
+
+  @@unique([orgId, name])
+  // Target of the (orgId, datasetId) foreign keys on Record, MappingTemplate and Import.
+  @@unique([orgId, id])
+}
+
+model DatasetField {
+  id        String    @id @default(uuid(7))
+  datasetId String
+  key       String
+  label     String
+  type      FieldType
+  required  Boolean   @default(false)
+  unique    Boolean   @default(false)
+  position  Int
+
+  dataset      Dataset             @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  uniqueValues RecordUniqueValue[]
+
+  @@unique([datasetId, key])
+  // Target of RecordUniqueValue's (datasetId, fieldId) foreign key.
+  @@unique([datasetId, id])
+}
+
+model Record {
+  id        String   @id @default(uuid(7))
+  orgId     String
+  datasetId String
+  importId  String // no FK: only drafts are deleted, and drafts own no records
+  rowNumber Int
+  data      Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  dataset      Dataset             @relation(fields: [orgId, datasetId], references: [orgId, id], onDelete: Cascade)
+  uniqueValues RecordUniqueValue[]
+
+  @@unique([importId, rowNumber]) // per-row idempotency key
+  // Records page (ORDER BY createdAt DESC, id); also serves the (orgId, datasetId) FK cascade,
+  // since datasetId alone identifies the dataset.
+  @@index([datasetId, createdAt(sort: Desc), id])
+}
+
+model RecordUniqueValue {
+  datasetId String
+  fieldId   String
+  value     String
+  recordId  String
+
+  // Composite FK: the field must belong to this dataset, the primary key serves its lookups,
+  // and it cascades from Dataset through DatasetField, so no separate datasetId FK is needed.
+  field  DatasetField @relation(fields: [datasetId, fieldId], references: [datasetId, id], onDelete: Cascade)
+  record Record       @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  @@id([datasetId, fieldId, value])
+  @@index([recordId]) // per-row cascade when a dataset's records are deleted
+}
+
+model MappingTemplate {
+  id          String   @id @default(uuid(7))
+  orgId       String
+  datasetId   String
+  name        String
+  config      Json
+  createdById String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  dataset   Dataset @relation(fields: [orgId, datasetId], references: [orgId, id], onDelete: Cascade)
+  createdBy User    @relation(fields: [createdById], references: [id])
+
+  @@index([orgId, datasetId]) // templates listed per dataset; leading index for the FK
+  @@unique([datasetId, name]) // template names are unique per dataset (create maps P2002 to 409 NAME_TAKEN)
+}
+
+model Import {
+  id                String       @id @default(uuid(7))
+  orgId             String
+  datasetId         String
+  createdById       String
+  fileKey           String
+  fileName          String
+  fileSize          Int
+  headers           String[]
+  rowCount          Int
+  config            Json?
+  status            ImportStatus @default(DRAFT)
+  importRunSeq      Int          @default(0)
+  validRows         Int          @default(0)
+  invalidRows       Int          @default(0)
+  processedRows     Int          @default(0)
+  successCount      Int          @default(0)
+  failedCount       Int          @default(0)
+  checkpointRow     Int          @default(0)
+  cancelRequestedAt DateTime?    @db.Timestamptz(3)
+  lastError         String?
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  validatedAt       DateTime?    @db.Timestamptz(3)
+  queuedAt          DateTime?    @db.Timestamptz(3)
+  startedAt         DateTime?    @db.Timestamptz(3)
+  finishedAt        DateTime?    @db.Timestamptz(3)
+
+  dataset   Dataset          @relation(fields: [orgId, datasetId], references: [orgId, id], onDelete: Cascade)
+  createdBy User             @relation(fields: [createdById], references: [id])
+  errors    ImportRowError[]
+
+  // Key (orgId, status, createdAt) INCLUDE ("processedRows") in the database, for index-only dashboard totals.
+  // Prisma cannot express INCLUDE and introspects it as a fourth key column, so it is declared that way here;
+  // with only three columns, the next `migrate dev` would generate a migration dropping the INCLUDE.
+  // The real definition is hand-written in migration 20261209090000_dashboard_indexes.
+  @@index([orgId, status, createdAt, processedRows], map: "Import_orgId_status_createdAt_idx")
+  @@index([orgId, datasetId])
+  @@index([orgId, createdAt, id])
+}
+
+model ImportRowError {
+  id           String     @id @default(uuid(7))
+  importId     String
+  rowNumber    Int
+  sourceColumn String?
+  fieldKey     String?
+  errorType    ErrorType
+  message      String
+  phase        ErrorPhase
+
+  import Import @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([importId, rowNumber])
+}

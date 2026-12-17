@@ -206,7 +206,7 @@
 
 - [ ] **Step 1: Unit tests** in `schema-lock.spec.ts`, one per rule of spec section 7: no records + no active import allows type change and delete; active import allows only label and order changes (rejects adding a field, type change, required flip, unique flip, delete); with records allows adding an optional non-unique field, rejects adding a required field, adding a unique field, type change, delete; relabel and reorder always allowed.
 - [ ] **Step 2: API tests**: CRUD happy path; `MEMBER cannot create (403)`; `duplicate key in fields is 400`; `type change while an import is VALIDATED is 409 SCHEMA_LOCKED` (insert the Import row directly with prisma); `delete with PROCESSING import is 409 DATASET_BUSY`; records pagination returns `total` and respects `pageSize` cap.
-- [ ] **Step 3: Implement.** `recordCount` via `_count`, not loading rows.
+- [ ] **Step 3: Implement.** `recordCount` read from the cached `Dataset.recordCount` column (no `_count` over Record), not loading rows.
 - [ ] **Step 4: Run** `pnpm test && pnpm test:int`. Expected: PASS.
 - [ ] **Step 5: Leave changes unstaged.**
 
@@ -307,7 +307,7 @@
 **Interfaces:**
 - Consumes: Tasks 7, 8, 9.
 - Produces:
-  - `ImportQueue` (Nest provider wrapping one BullMQ `Queue("imports")`): `enqueueValidate(importId: string): Promise<void>` (jobId `import:<id>:validate:<Date.now()>`, attempts 1), `enqueueRun(importId: string, seq: number): Promise<void>` (jobId `import:<id>:run:<seq>`, `attempts: config.importJobAttempts`, `backoff: { type: "exponential", delay: config.importJobBackoffMs }`), `removeRun(importId: string, seq: number): Promise<boolean>` (true if the waiting job was removed).
+  - `ImportQueue` (Nest provider wrapping one BullMQ `Queue("imports")`): `enqueueValidate(importId: string): Promise<void>` (jobId `import.<id>.validate.<Date.now()>`, attempts 1), `enqueueRun(importId: string, seq: number): Promise<void>` (jobId `import.<id>.run.<seq>`, `attempts: config.importJobAttempts`, `backoff: { type: "exponential", delay: config.importJobBackoffMs }`), `removeRun(importId: string, seq: number): Promise<boolean>` (true if the waiting job was removed).
   - `runValidation(importId: string, deps: JobDeps): Promise<void>` where `type JobDeps = { prisma: PrismaService; storage: StorageService; config: typeof config }`.
   - `processor.ts`: `createProcessor(deps): (job: Job) => Promise<void>` dispatching job name `"validate"` -> `runValidation`, `"run"` -> `runImport` (Task 11).
 - Route: `POST /api/orgs/:orgId/imports/:id/validate`: transition `DRAFT -> VALIDATING` with `updateMany({ where: { id, orgId, status: DRAFT } })`; count 0 -> 409 `INVALID_STATE`; requires saved config with no problems (400 `INVALID_CONFIG`). Then enqueue.
@@ -342,12 +342,12 @@
   2. `SELECT pg_advisory_xact_lock(hashtext($datasetId))`.
   3. look up existing `RecordUniqueValue` for the batch's normalized values; clashing rows get an `IMPORT`-phase `UNIQUE_VIOLATION` error and are skipped.
   4. `INSERT ... ON CONFLICT ("importId","rowNumber") DO NOTHING RETURNING id, "rowNumber"` for the rest, then insert their unique values.
-  5. update `successCount += inserted`, `failedCount += clashes + invalid rows in this batch`, `processedRows += batch size`, `checkpointRow = last row number of the batch`.
+  5. update `successCount += inserted`, `failedCount += clashes + invalid rows in this batch`, `processedRows += batch size`, `checkpointRow = last row number of the batch`, and `UPDATE "Dataset" SET "recordCount" = "recordCount" + <inserted>` with raw SQL (so `updatedAt` does not move), where `inserted` is the row count returned by step 4's `RETURNING`, not the batch size. The records page and the dataset lock banner read this counter (Task 6).
   Rows with VALIDATION errors are skipped by re-running `processRow` (deterministic, spec section 9). At the end: `COMPLETED` if `failedCount = 0`, else `COMPLETED_WITH_ERRORS`, plus `finishedAt`. On entry set `PROCESSING` and `startedAt` (only if not already set).
 
 - [ ] **Step 1: Integration tests** `import-job.spec.ts` (each prepares a VALIDATED import through `runValidation`), using `IMPORT_BATCH_SIZE` = 10 and a 55-row fixture:
   - `imports valid rows and records final counts` (`successCount + failedCount === rowCount`, status `COMPLETED_WITH_ERRORS`).
-  - **idempotency:** hook throws after batch 2 commits; call `runImport` again; record count equals valid rows, no duplicate `(importId, rowNumber)`, `checkpointRow` advanced past batch 2 before the retry.
+  - **idempotency:** hook throws after batch 2 commits; call `runImport` again; record count equals valid rows, no duplicate `(importId, rowNumber)`, `checkpointRow` advanced past batch 2 before the retry, and `Dataset.recordCount` equals `count(*)` of the dataset's records (also asserted after the manual-retry and save-time-clash tests).
   - **manual retry from FAILED:** set status FAILED after the injected failure, `POST retry`, run the job; same no-duplicate assertions.
   - **cancel during PROCESSING:** hook calls the cancel endpoint after batch 1; result `CANCELLED`, records = batch 1 rows only.
   - **cancel PENDING:** confirm then cancel before any worker runs; `CANCELLED`, queue has no waiting job.

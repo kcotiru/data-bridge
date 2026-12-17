@@ -82,14 +82,27 @@ services:
       S3_BUCKET: ${S3_BUCKET:-databridge}
       TEST_S3_BUCKET: ${TEST_S3_BUCKET:-databridge-test}
 
+  # One-shot: applies pending migrations, then api and worker start. Reuses the api Dockerfile's build
+  # stage, which already has the Prisma CLI, prisma.config.ts and the migrations.
+  migrate:
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: build }
+    working_dir: /repo/apps/api
+    command: ["node_modules/.bin/prisma", "migrate", "deploy"]
+    environment: *app-env
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
   api:
     build: { context: ., dockerfile: apps/api/Dockerfile }
     environment: { <<: *app-env, API_PORT: "4000" }
-    ports: ["4000:4000"]
+    # loopback only: the browser reaches the API through the web rewrite
+    ports: ["127.0.0.1:4000:4000"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       bucket-init: { condition: service_completed_successfully }
+      migrate: { condition: service_completed_successfully }
 
   worker:
     build: { context: ., dockerfile: apps/api/Dockerfile }
@@ -99,6 +112,7 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       bucket-init: { condition: service_completed_successfully }
+      migrate: { condition: service_completed_successfully }
 
   web:
     build:

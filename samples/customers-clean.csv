@@ -1,0 +1,11 @@
+Email,Name,Signup Date,Newsletter,Orders,Referrals
+ana.silva@example.com,Ana Silva,2024-01-15,yes,12,2
+ben.okafor@example.com,Ben Okafor,2024-02-03,no,3,0
+chloe.martin@example.com,Chloe Martin,2024-02-20,yes,7,
+dev.patel@example.com,Dev Patel,2024-03-11,true,1,1
+emma.larsen@example.com,Emma Larsen,2024-04-02,false,0,
+farid.haddad@example.com,Farid Haddad,2024-04-28,y,25,4
+grace.kim@example.com,Grace Kim,2024-05-19,n,"1,204",
+hugo.bernard@example.com,Hugo Bernard,2024-06-07,1,9,3
+isla.murphy@example.com,Isla Murphy,2024-07-14,0,4,
+jonas.weber@example.com,Jonas Weber,2024-08-30,yes,16,2
