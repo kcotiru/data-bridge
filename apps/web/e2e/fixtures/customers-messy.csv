@@ -1,0 +1,11 @@
+Email,Name,Signup Date,Newsletter,Orders
+  Zoe.Park@Example.com  ,Zoe Park,2024-09-01,yes,4
+,No Email,2024-09-02,no,1
+not-an-email,Bad Email,2024-09-03,yes,2
+omar.ali@example.com,Omar Ali,2024-09-04,no,lots
+lena.ruiz@example.com,Lena Ruiz,2024-02-30,yes,2
+ivan.petrov@example.com,Ivan Petrov,2024-09-06,maybe,3
+mia.chen@example.com,Mia Chen,2024-09-07,no,5
+zoe.park@example.com,Zoe Again,2024-09-08,yes,1
+ana.silva@example.com,Ana Silva,2024-09-09,no,8
+noor.aziz@example.com,Noor Aziz,2024-09-11,yes,6

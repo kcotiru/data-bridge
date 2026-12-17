@@ -111,7 +111,7 @@ Unique value normalization (Claude's call): EMAIL is compared lowercase, STRING 
 **Import status enum:** `DRAFT, VALIDATING, VALIDATED, PENDING, PROCESSING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED, CANCELLED`. The first three are the draft stage that option A needs. Import history and the dashboard show only imports that have been confirmed (PENDING and later). Drafts live inside the New Import wizard.
 
 **Schema edits** (Claude's call): there are two locks, and the strictest one that applies wins.
-- **While any import on the dataset is `VALIDATING`, `VALIDATED`, `PENDING` or `PROCESSING`:** only labels and field order can change. That keeps the field definitions an import was validated against identical through to its last batch, which the import job relies on (it re-runs the pipeline and assumes the same result). `DRAFT` imports don't lock the schema; they're validated against whatever schema exists when validation runs.
+- **While any import on the dataset is `VALIDATING`, `VALIDATED`, `PENDING`, `PROCESSING` or `FAILED`:** only labels and field order can change. That keeps the field definitions an import was validated against identical through to its last batch, which the import job relies on (it re-runs the pipeline and assumes the same result, including on a manual retry of a `FAILED` import). `DRAFT` imports don't lock the schema; they're validated against whatever schema exists when validation runs.
 - **Once the dataset has records:** you can also add optional non-unique fields. Changing a type, the required or unique flag, or deleting a field is blocked with a clear message.
 - **Otherwise** (no records, no active import), every field property can be edited. A dataset can't be deleted while it has an import in `VALIDATING`, `PENDING` or `PROCESSING`. Deleting it cascades to its records, templates and imports.
 
@@ -195,7 +195,7 @@ The summary screen shows the valid and invalid counts, a breakdown by error type
 
 ### Import job (`VALIDATED -> PENDING -> PROCESSING -> terminal`)
 
-On confirm, the status becomes PENDING and a BullMQ job with `jobId = import:<id>:run:<n>` is enqueued, where `n` increases with each manual retry. It runs with `attempts = IMPORT_JOB_ATTEMPTS` and exponential backoff.
+On confirm, the status becomes PENDING and a BullMQ job with `jobId = import.<id>.run.<n>` (dots, because BullMQ 6 rejects custom ids with more than two colons) is enqueued, where `n` increases with each manual retry. It runs with `attempts = IMPORT_JOB_ATTEMPTS` and exponential backoff.
 
 The worker:
 1. Sets PROCESSING and startedAt, then streams the file and skips rows up to `checkpointRow`.
@@ -210,7 +210,7 @@ The worker:
 4. At the end it sets `COMPLETED` if `failedCount = 0`, otherwise `COMPLETED_WITH_ERRORS`, plus finishedAt. Here `failedCount` is the VALIDATION invalid rows plus the IMPORT-phase clashes.
 5. A job whose attempts are exhausted moves to `FAILED` with `lastError`. Rows already committed stay.
 
-**Cancel:** a PENDING import has its BullMQ job removed and becomes CANCELLED. A PROCESSING import gets `cancelRequestedAt` set; the worker stops at the next batch boundary and sets CANCELLED. Imports in a terminal status can't be cancelled. Deleting a draft is allowed at any time; a validating job checks that its draft still exists every 1,000 rows and stops if it doesn't.
+**Cancel:** a PENDING import has its BullMQ job removed and becomes CANCELLED. A PROCESSING import gets `cancelRequestedAt` set; the worker stops at the next batch boundary and sets CANCELLED. If the job instead fails for good after a cancel was requested, it also ends CANCELLED. A `FAILED` import can also be cancelled, which discards it and releases its schema lock. `COMPLETED`, `COMPLETED_WITH_ERRORS` and `CANCELLED` imports can't be cancelled. Deleting a draft is allowed at any time; a validating job checks that its draft still exists every 1,000 rows and stops if it doesn't.
 
 **Manual retry:** only for `FAILED`. The import goes back to PENDING and a new job with the next `n` is enqueued, so it resumes from `checkpointRow`.
 

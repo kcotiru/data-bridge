@@ -10,10 +10,9 @@
     "skipLibCheck": true,
     "sourceMap": true,
     "outDir": "./dist",
-    "rootDir": "./src",
     "incremental": true,
     "types": ["node"]
   },
-  "include": ["src"],
+  "include": ["src", "test", "prisma/seed.ts"],
   "exclude": ["node_modules", "dist"]
 }

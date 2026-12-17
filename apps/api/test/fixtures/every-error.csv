@@ -1,0 +1,15 @@
+Email,Name,Age,Born,Active,Flag,Code
+ann@x.com,Ann,30,1990-01-31,yes,,A1
+bob@,Bob,,,,,
+cid@x.com,,abc,,,,
+dee@x.com,Dee,abc,,,,
+eve@x.com,Eve,,1990-02-30,,,
+fay@x.com,Fay,,,maybe,,
+gus@x.com,Gus,,,,yes,
+ANN@x.com,Ann Two,,,,,
+Taken@X.com,Tak,,,,,
+hal@x.com,Hal
+ivy@x.com,Ivy,,,,,
+jo@x.com,Jo,,,,,
+ ann@x.com ,Ann Three,,,,,
+kim@x.com,Kim,,,,,A1

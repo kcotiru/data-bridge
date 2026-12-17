@@ -98,7 +98,7 @@ All pass AA. Do not place status-tone text on `muted` row-hover or other tinted 
 
 ## 3. Radius, shadow, borders
 
-- `--radius: 0.625rem` (stock). Derived stock steps: `rounded-sm` 6 px, `rounded-md` 8 px (buttons, inputs, badges), `rounded-lg` 10 px (table container, dialogs), `rounded-xl` 14 px (cards).
+- `--radius: 0.625rem` (stock). Derived stock steps: `rounded-sm` 6 px, `rounded-md` 8 px, `rounded-lg` 10 px (the installed base-nova button; table container, dialogs), `rounded-xl` 14 px (cards). Components not yet installed keep whatever radius their installed version ships with.
 - Shadows: stock only. `shadow-xs` on inputs and outline buttons, `shadow-sm` on cards, the stock shadows on popovers, menus, dialogs and sheets. Add no other shadows; separate surfaces with `border` instead.
 - Borders: 1 px `border-border` everywhere. No colored borders except status badges (`/30`) and invalid inputs (stock `aria-invalid` styles).
 
@@ -161,7 +161,16 @@ Page header pattern: `h1` plus optional one-line description on the left, the pa
 | Dashboard chart | `chart` (Recharts) | section 8 |
 | Navigation trail | `breadcrumb` | detail pages |
 
-Two small app components are the only composed pieces: `ImportStatusBadge` (section 7) and the wizard `Stepper` (section 12). Both are built from stock parts.
+The composed pieces are all built from stock parts:
+
+| Pattern | Where | What it is |
+|---|---|---|
+| `ImportStatusBadge` | section 7 | Import status to label, tone and icon |
+| Wizard `Stepper` | section 12 | Import wizard steps |
+| `roles` map | `lib/roles.ts` | Per role (`OWNER`, `ADMIN`, `MEMBER`): label (Owner, Admin, Member), article (an, an, a) and one-line description. The single source for role copy in badges, selects, the invite dialog, the invite page and toasts. Brief: `briefs/shell-auth-org.md` section 0. |
+| `RoleBadge` | members and invitations | `Badge variant="outline"` with the role label from the `roles` map. Neutral, no tone. |
+| Invitation status tones | invitations table | `PENDING`: "Pending", info tone, `Hourglass`. `EXPIRED`: "Expired", neutral tone, `CalendarX`. Rendered like `ImportStatusBadge` with the section 7 tone classes, icon and label. |
+| `fieldTypes` map | `lib/field-types.ts` | Per field type (`STRING`, `NUMBER`, `EMAIL`, `DATE`, `BOOLEAN`): label (Text, Number, Email, Date, True/false) and how a record value renders. The single source for the field editor, the schema table, the records table and the import wizard's field lists. Brief: `briefs/datasets.md` section 0. |
 
 ## 7. Import status
 
@@ -220,10 +229,11 @@ const chartConfig = {
 ```
 
 - Stack order bottom to top as listed. Each `Bar` gets `stroke="var(--background)" strokeWidth={1}` so adjacent segments stay distinct without relying on hue.
-- `ChartLegend` always visible (labels identify series without color); `ChartTooltip` shows date plus every non-zero series with its label and count.
-- `accessibilityLayer` on `BarChart`. Wrap in `<figure>` with a visible `CardTitle` "Imports per day" and `CardDescription` "Last 30 days", plus an `sr-only` sentence: "{total} imports in the last 30 days: {n} completed, {n} completed with errors, {n} failed, {n} cancelled, {n} in progress."
+- Legend always visible (labels identify series without color): a plain list beside the chart, so it renders before the lazy plot; `ChartTooltip` shows date plus every non-zero series with its label and count.
+- `accessibilityLayer={false}` on `BarChart`, and the plot wrapped in `<div role="img">` named by the summary sentence (the daily numbers table gives keyboard users the same data). Wrap in `<figure>` with a visible `CardTitle` "Imports per day" and `CardDescription` "Last 30 days, by UTC date". Summary: "{total} imports in the last 30 days: {n} completed, {n} completed with errors, {n} failed, {n} cancelled, {n} in progress."
 - Height `h-64` below `md`, `h-72` above. X axis ticks `text-xs`, formatted "8 Dec", `interval="preserveStartEnd"`; Y axis `allowDecimals={false}`. No gradients, no grid lines except stock horizontal `CartesianGrid vertical={false}`.
 - No animation on load (`isAnimationActive={false}`).
+- Load the plot with `next/dynamic` (`ssr: false`) behind a `Skeleton` of its exact height, so Recharts stays out of the route's initial JS.
 
 Stat tiles above the chart (six `Card`s: Total imports, Completed, Completed with errors, Failed, Processing, Records processed): `CardDescription` label with the tone icon, `CardTitle` figure in stat style. Figures stay in `foreground`; only the icon is tinted. Grid: `grid-cols-2` at 390, `lg:grid-cols-3`, `xl:grid-cols-6`.
 
@@ -237,7 +247,7 @@ Stat tiles above the chart (six `Card`s: Total imports, Completed, Completed wit
 - **User menu**: `ghost` icon button with `Avatar` initials, `aria-label="Account menu"`. Menu: name and email (label), Profile, Log out.
 - **Skip link**: first focusable element, "Skip to content", `sr-only focus:not-sr-only`, targets `#content`.
 - **Below 768 px**: the sidebar is a left `Sheet` opened by `SidebarTrigger`; tapping a nav link closes it (`setOpenMobile(false)`). Top bar icon buttons get a 44 px hit area (`size-11 md:size-9`).
-- Role-gated actions (RBAC, spec section 8) are hidden, not disabled. Every member sees all five nav items.
+- Role-gated actions (RBAC, spec section 8) are hidden, not disabled (one exception, section 15). Every member sees all five nav items.
 
 ```
 1440 px
@@ -330,8 +340,8 @@ Used on `/imports/[id]` (and, without actions, for the validation step of the wi
 
 | State | Rule |
 |---|---|
-| Hover | Stock: `primary/90`, `bg-accent` on outline and ghost, `bg-muted/50` on table rows. Nothing is revealed only on hover. |
-| Focus visible | Stock `focus-visible:ring-[3px] ring-ring/50 border-ring` with the darker `--ring` from section 2. Never remove outlines. Focus order follows DOM order: skip link, sidebar trigger, org selector, user menu, sidebar nav, page content. Dialogs trap focus and return it to the trigger. |
+| Hover | Stock (installed base-nova): `bg-primary/80`, `bg-accent` on outline and ghost, `bg-muted/50` on table rows. Nothing is revealed only on hover. |
+| Focus visible | Stock `focus-visible:ring-[3px] ring-ring/50 border-ring` with the darker `--ring` from section 2. Never remove outlines. Focus order follows DOM order, and the stock `SidebarProvider` renders the sidebar before `SidebarInset`: skip link, sidebar nav, sidebar trigger, org selector, user menu, page content (`main#content`). Below 768 px the sidebar is a closed sheet, so its nav is out of the tab order until opened. Dialogs trap focus and return it to the trigger. |
 | Disabled | Stock `opacity-50 pointer-events-none`. When the reason isn't obvious, show it as help text next to the control, e.g. "No valid rows to import. Fix the file and upload it again." under a disabled "Start import". |
 | Loading, first load | `Skeleton` shaped like the final content: 5 table rows of `h-4` bars, stat tiles with an `h-9 w-20` bar, chart area `h-64`. Set `aria-busy="true"` on the region. |
 | Loading, refetch | Keep previous data (`placeholderData: keepPreviousData`), table at `opacity-60` with `aria-busy="true"`. No layout shift, no spinner overlay. |
@@ -365,3 +375,19 @@ Empty state copy:
 - Touch targets: 44 px below `md` for icon buttons, pagination and table rows; stock sizes above.
 - Motion: only functional motion (stock menu, dialog and sheet transitions, spinners, progress width). The global reduced-motion rule turns it all off. No page-load or scroll animations.
 - Landmarks: `nav` (sidebar, pagination), `header` (top bar), `main#content`; one `h1` per page.
+
+## 15. Recorded exceptions
+
+Deliberate breaks from the rules above. Each is scoped to the named place only; don't generalise them.
+
+| Rule broken | Where | Instead | Reason |
+|---|---|---|---|
+| Role-gated actions are hidden (section 9) | Settings, "Leave organization" for the last owner | Visible, Base UI `disabled` + `focusableWhenDisabled`, `data-disabled:opacity-50`, reason linked by `aria-describedby` | Every role can leave, so a missing button reads as a bug; the reason says how to unblock it. |
+| Stock focus ring `ring-ring/50` (section 13) | `ui/button.tsx`, buttons with `focusableWhenDisabled` while disabled (last-owner Leave, busy and error-disabled buttons); also the members role select while read-only (`data-readonly:`) | `data-disabled:focus-visible:ring-ring` (full colour) alongside `data-disabled:opacity-50` | Element opacity halves the ring's alpha, so `ring/50` would show at about 1.7:1. The full colour at 50% opacity composites to the same value as `ring/50` at full opacity: 3.41:1 on `background`, the standard ring. The button itself stays dimmed, so it still reads as disabled. |
+| Stock `border-input` on controls (section 6) | `ui/checkbox.tsx`, the unchecked box | `border-muted-foreground`, also while its field label has `:focus-visible` | `border-input` is 1.26:1 on `background`, below WCAG 1.4.11's 3:1 for a control's boundary; `muted-foreground` is about 5.49:1. Checked boxes keep `border-primary`. |
+| Toasts are for success only (sections 6, 13) | Shell user menu, failed "Log out" | `toast.error` | The menu has closed, so there is no inline place for the message; every other logout button shows its error inline. |
+| One primary action per view (section 6) | `/profile` | Two `default` buttons, "Save name" and "Change password", one per card | The cards are independent forms that save separately; making one `outline` would wrongly mark it as secondary. |
+| Forms are `max-w-2xl` (section 5) | `/datasets/new` and the dataset Schema tab form | `max-w-5xl` for the form; the Details card inside it stays `max-w-2xl` | A field row (label, key, type, two flags, three buttons) needs about 900 px to sit on one line at `xl`; at 672 px it would wrap at every width. Below `xl` rows stack anyway. |
+| `globals.css` takes only the section 2 edits | Pages with a sticky form action bar (`data-sticky-actions`: dataset create, Schema tab, import wizard) | One added rule: `html:has([data-sticky-actions]) { scroll-padding-block: 3.5rem 5rem; }` | Without it, a control focused by Tab scrolls into view underneath the sticky action bar at the bottom or the sticky `h-14` top bar (WCAG 2.4.11). Scoped by `:has`, so other pages are unaffected. |
+| Wizard footer below `sm` is full width, primary first (section 12) | `/imports/new` | The dataset forms' sticky action bar (`data-sticky-actions`): Back and the primary side by side, each `flex-1 h-11`, Back on the left | Two stacked full-width buttons make the sticky bar about 120 px tall on a 390 px screen; side by side it is 68 px, matches the dataset forms, and keeps DOM order equal to visual order. |
+| Stepper turns horizontal at `md` (section 12); layouts switch on viewport breakpoints (section 1) | `/imports/new`: the stepper and the Map and transform rows | Container queries on the wizard column (`@container/wizard`): stepper horizontal at `@4xl/wizard` (56 rem), mapping rows on one line at `@3xl/wizard` (48 rem) | At 768 px with the sidebar open the wizard column is about 464 px, and six labelled steps need about 830 px. The column width, not the viewport, decides whether they fit, and it changes when the sidebar collapses. |

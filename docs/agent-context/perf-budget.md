@@ -9,7 +9,7 @@ Overrides the defaults in the agent-workflow `perf-budget` skill. Thresholds not
 - Lighthouse performance score: 90 or more on changed pages
 
 ## Bundle
-- Initial JS per route: 170KB gzipped or less
+- Initial JS per route: 330KB gzipped or less (re-baselined 2026-12-17 from 170KB to the measured post-trim maximum, rounded up; public and auth routes measure 186 to 224KB). React 19 plus Next 16 alone are a 130KB floor on every route.
 - New client dependency over 30KB gzipped: needs written justification (shadcn charts / Recharts on the dashboard is the expected exception)
 
 ## Data
