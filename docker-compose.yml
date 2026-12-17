@@ -10,6 +10,8 @@ x-app-env: &app-env
   S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
   S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
   S3_BUCKET: ${S3_BUCKET:-databridge}
+  WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+  COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
 
 services:
   postgres:
@@ -18,7 +20,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-databridge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-databridge}
       POSTGRES_DB: ${POSTGRES_DB:-databridge}
-    ports: ["${POSTGRES_PORT:-5433}:5432"]
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5433}:5432"]
     volumes: [pgdata:/var/lib/postgresql]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -33,7 +35,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-databridge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-databridge}
       POSTGRES_DB: databridge_test
-    ports: ["${TEST_POSTGRES_PORT:-5434}:5432"]
+    ports: ["127.0.0.1:${TEST_POSTGRES_PORT:-5434}:5432"]
     tmpfs: [/var/lib/postgresql]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -43,7 +45,7 @@ services:
 
   redis:
     image: redis:8-alpine
-    ports: ["${REDIS_PORT:-6380}:6379"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6380}:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -57,7 +59,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-    ports: ["9000:9000", "9001:9001"]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [miniodata:/data]
 
   bucket-init:
@@ -96,7 +98,7 @@ services:
   api:
     build: { context: ., dockerfile: apps/api/Dockerfile }
     environment: { <<: *app-env, API_PORT: "4000" }
-    # loopback only: the browser reaches the API through the web rewrite
+    # loopback only; the browser posts uploads here directly (NEXT_PUBLIC_API_ORIGIN), all else goes through the web rewrite
     ports: ["127.0.0.1:4000:4000"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -118,8 +120,10 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-      args: { API_URL: "http://api:4000" } # baked into Next rewrites at build time
-    ports: ["3000:3000"]
+      args: # both baked in at build time: API_URL into the rewrites, NEXT_PUBLIC_API_ORIGIN into the browser bundle
+        API_URL: "http://api:4000"
+        NEXT_PUBLIC_API_ORIGIN: ${NEXT_PUBLIC_API_ORIGIN:-http://localhost:4000}
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [api]
 
 volumes:

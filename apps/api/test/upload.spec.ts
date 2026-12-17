@@ -171,11 +171,73 @@ describe("imports upload", () => {
     expect(res.body.sampleRows).toEqual([["1", "2"], ["9"]]);
   });
 
-  it.each(["same-site", "cross-site"])("Sec-Fetch-Site %s on the upload route is 403", async (site) => {
+  it.each([
+    ["same-site", "http://evil.localhost:3000"],
+    ["same-site", undefined],
+    ["cross-site", config.webOrigin],
+    ["cross-site", "https://evil.example"],
+  ])("Sec-Fetch-Site %s with Origin %s on the upload route is 403", async (site, origin) => {
     const { agent, url, datasetId } = await setup();
-    const res = await upload(agent, url, datasetId, "a\n1\n").set("Sec-Fetch-Site", site).expect(403);
+    const req = upload(agent, url, datasetId, "a\n1\n").set("Sec-Fetch-Site", site);
+    if (origin) req.set("Origin", origin);
+    const res = await req.expect(403);
     expect(res.body.code).toBe("FORBIDDEN_ORIGIN");
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
     expect(await t.prisma.import.count()).toBe(0);
+  });
+
+  // The browser posts the file straight to the API (localhost:3000 to :4000, or app.x to api.x).
+  it("a same-site upload from WEB_ORIGIN passes and gets credentialed CORS headers", async () => {
+    const { agent, url, datasetId } = await setup();
+    const res = await upload(agent, url, datasetId, "a\n1\n")
+      .set("Sec-Fetch-Site", "same-site")
+      .set("Origin", config.webOrigin)
+      .expect(201);
+    expect(res.headers["access-control-allow-origin"]).toBe(config.webOrigin);
+    expect(res.headers["access-control-allow-credentials"]).toBe("true");
+    expect(res.headers.vary).toMatch(/Origin/);
+    // errors from the route keep the headers, so the browser can read the code
+    const bad = await upload(agent, url, "not-a-uuid", "a\n1\n").set("Sec-Fetch-Site", "same-site").set("Origin", config.webOrigin);
+    expect(bad.status).toBe(400);
+    expect(bad.headers["access-control-allow-origin"]).toBe(config.webOrigin);
+  });
+
+  it("an upload from another Origin gets no CORS headers", async () => {
+    const { agent, url, datasetId } = await setup();
+    const res = await upload(agent, url, datasetId, "a\n1\n").set("Origin", "https://evil.example").expect(201); // non-browser client
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(res.headers.vary).toMatch(/Origin/);
+  });
+
+  it("answers a preflight on the upload route for WEB_ORIGIN only", async () => {
+    const { agent, url } = await setup();
+    const ok = await agent.options(url).set("Origin", config.webOrigin).set("Access-Control-Request-Method", "POST").expect(204);
+    expect(ok.headers["access-control-allow-origin"]).toBe(config.webOrigin);
+    expect(ok.headers["access-control-allow-credentials"]).toBe("true");
+    expect(ok.headers["access-control-allow-methods"]).toBe("POST");
+    const bad = await agent.options(url).set("Origin", "https://evil.example").set("Access-Control-Request-Method", "POST");
+    expect(bad.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("CORS stays off for every other route", async () => {
+    const { agent, orgId } = await setup();
+    const res = await agent.get(`/api/orgs/${orgId}/datasets`).set("Origin", config.webOrigin).expect(200);
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("upload is rate limited per user", async () => {
+    const { agent, url, datasetId } = await setup();
+    const other = await setup();
+    const saved = config.uploadRateLimit;
+    config.uploadRateLimit = 2;
+    try {
+      for (let i = 0; i < 2; i++) await upload(agent, url, datasetId, "a\n1\n").expect(201);
+      const res = await upload(agent, url, datasetId, "a\n1\n").expect(429);
+      expect(res.body.code).toBe("TOO_MANY_REQUESTS");
+      await upload(other.agent, other.url, other.datasetId, "a\n1\n").expect(201); // keyed by user
+    } finally {
+      config.uploadRateLimit = saved;
+    }
   });
 
   it("Sec-Fetch-Site same-origin, or no header, passes", async () => {

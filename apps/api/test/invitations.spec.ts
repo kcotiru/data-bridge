@@ -141,6 +141,32 @@ describe("invitations", () => {
     expect(res.body.code).toBe("EMAIL_MISMATCH");
   });
 
+  async function withInviteLimit(limit: number, fn: () => Promise<void>) {
+    const saved = config.inviteRateLimit;
+    config.inviteRateLimit = limit;
+    try {
+      await fn();
+    } finally {
+      config.inviteRateLimit = saved;
+    }
+  }
+
+  it("invite create is rate limited per user", async () => {
+    const { orgId, owner } = await orgWith();
+    await withInviteLimit(2, async () => {
+      for (let i = 0; i < 2; i++) await invite(owner.agent, orgId, `rl${i}@example.com`).expect(201);
+      await invite(owner.agent, orgId, "rl9@example.com").expect(429);
+    });
+  });
+
+  it("invite accept is rate limited per user", async () => {
+    const joiner = await registerUser(t.app);
+    await withInviteLimit(2, async () => {
+      for (let i = 0; i < 2; i++) await joiner.agent.post(`/api/invitations/${"a".repeat(43)}/accept`).expect(404);
+      await joiner.agent.post(`/api/invitations/${"a".repeat(43)}/accept`).expect(429);
+    });
+  });
+
   it("accept requires a session", async () => {
     const { orgId, owner } = await orgWith();
     const inv = await invite(owner.agent, orgId, "s@example.com").expect(201);

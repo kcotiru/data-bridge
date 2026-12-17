@@ -28,7 +28,13 @@ const byEmail = (req: unknown) => {
 };
 const byUser = (req: unknown) => (req as AuthedRequest).user.id; // SessionGuard (global) has already run
 
-const cookieOptions = (): CookieOptions => ({ httpOnly: true, sameSite: "lax", secure: config.isProd, path: "/" });
+const cookieOptions = (): CookieOptions => ({
+  httpOnly: true,
+  sameSite: "lax",
+  secure: config.isProd,
+  path: "/",
+  domain: config.cookieDomain,
+});
 
 @Controller("auth")
 export class AuthController {

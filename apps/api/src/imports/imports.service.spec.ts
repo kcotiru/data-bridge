@@ -16,5 +16,16 @@ describe("csvSafe", () => {
     ["Bob", "Bob"],
     ["a=b", "a=b"],
     ["", ""],
+    [" =1", "' =1"],
+    ["\n=1", "'\n=1"],
+    [" \t @SUM(A1)", "' \t @SUM(A1)"],
+    ["\uFF1D1+1", "'\uFF1D1+1"],
+    ["\uFF0B1", "'\uFF0B1"],
+    ["\uFF0D1", "'\uFF0D1"],
+    ["  \uFF20SUM(A1)", "'  \uFF20SUM(A1)"],
+    [" -5", " -5"],
+    ["  +3.2", "  +3.2"],
+    ["\t-5", "'\t-5"],
+    [" Bob", " Bob"],
   ])("%j -> %j", (cell, out) => expect(csvSafe(cell)).toBe(out));
 });

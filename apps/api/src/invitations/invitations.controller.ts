@@ -1,7 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
+import { SkipThrottle, Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { z } from "zod";
-import { type AuthUser, CurrentUser, Public } from "../auth/decorators";
+import { type AuthedRequest, type AuthUser, CurrentUser, Public } from "../auth/decorators";
 import { ZodPipe } from "../common/zod.pipe";
+import { config } from "../config";
 import { Role } from "../generated/prisma/client";
 import { OrgMemberGuard } from "../orgs/org-member.guard";
 import { Org, type OrgContext, Roles } from "../orgs/roles.decorator";
@@ -11,6 +13,9 @@ const createSchema = z.strictObject({
   email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
   role: z.enum(Role),
 });
+// Keyed by user, not req.ip (see auth.controller.ts: behind the Next rewrite every user shares one IP).
+const byUser = (req: unknown) => (req as AuthedRequest).user.id;
+const perUser = Throttle({ default: { limit: () => config.inviteRateLimit, ttl: 60_000, getTracker: byUser } });
 
 @UseGuards(OrgMemberGuard)
 @Roles("OWNER", "ADMIN")
@@ -18,6 +23,9 @@ const createSchema = z.strictObject({
 export class OrgInvitationsController {
   constructor(private readonly invitations: InvitationsService) {}
 
+  @UseGuards(ThrottlerGuard)
+  @perUser
+  @SkipThrottle({ ip: true })
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -49,6 +57,9 @@ export class InvitationsController {
     return this.invitations.preview(token);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @perUser
+  @SkipThrottle({ ip: true })
   @Post("accept")
   accept(@CurrentUser() user: AuthUser, @Param("token") token: string) {
     return this.invitations.accept(user, token);

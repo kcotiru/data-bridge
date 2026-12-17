@@ -1,13 +1,9 @@
 import type { NextConfig } from "next";
-import { MAX_FILE_BYTES } from "./src/components/import-wizard/logic";
 
 const apiUrl = process.env.API_URL ?? "http://localhost:4000";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  // proxy.ts makes Next buffer every request body, cut at 10 MB by default; a cut upload reaches the API
-  // short of its Content-Length and the rewrite fails with ECONNRESET. Room for the largest CSV plus multipart overhead.
-  experimental: { proxyClientMaxBodySize: MAX_FILE_BYTES + 1024 * 1024 },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },

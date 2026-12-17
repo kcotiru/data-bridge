@@ -27,6 +27,23 @@ const products: Field[] = [
   { key: "launched", label: "Launched", type: "DATE" },
 ];
 
+// The demo OWNER's password is public, so never seed a remote database by accident.
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "postgres"]);
+const dbHost = (() => {
+  try {
+    return new URL(process.env.DATABASE_URL ?? "").hostname;
+  } catch {
+    return "";
+  }
+})();
+if (!LOCAL_HOSTS.has(dbHost) && process.env.ALLOW_DEMO_SEED !== "1") {
+  console.error(
+    `Refusing to seed: DATABASE_URL host "${dbHost}" is not localhost, 127.0.0.1 or postgres. ` +
+      `The demo account's password is public. Set ALLOW_DEMO_SEED=1 to seed anyway.`,
+  );
+  process.exit(1);
+}
+
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 
 async function main() {
@@ -39,13 +56,17 @@ async function main() {
 
   // Organization has no natural unique key: the demo user's "Acme Corp" is the key.
   const orgName = "Acme Corp";
-  const org =
-    (await prisma.organization.findFirst({ where: { name: orgName, memberships: { some: { userId: user.id } } }, select: { id: true } })) ??
-    (await prisma.organization.create({ data: { name: orgName }, select: { id: true } }));
-  await prisma.membership.upsert({
-    where: { userId_orgId: { userId: user.id, orgId: org.id } },
-    create: { userId: user.id, orgId: org.id, role: "OWNER" },
-    update: {},
+  // One transaction, so a failed membership upsert cannot leave an orphan org that the next run would not find.
+  const org = await prisma.$transaction(async (tx) => {
+    const org =
+      (await tx.organization.findFirst({ where: { name: orgName, memberships: { some: { userId: user.id } } }, select: { id: true } })) ??
+      (await tx.organization.create({ data: { name: orgName }, select: { id: true } }));
+    await tx.membership.upsert({
+      where: { userId_orgId: { userId: user.id, orgId: org.id } },
+      create: { userId: user.id, orgId: org.id, role: "OWNER" },
+      update: {},
+    });
+    return org;
   });
   await prisma.user.update({ where: { id: user.id }, data: { lastOrgId: org.id } });
 

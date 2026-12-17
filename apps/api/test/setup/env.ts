@@ -12,10 +12,12 @@ for (const [test, app] of [
   process.env[app] = value;
 }
 
-// Specs register many users from one IP; the throttling tests lower these again on their own app.
+// Specs register many users from one IP and reuse one user for many uploads and invites; the throttling tests lower these again on their own app.
 // Dynamic import so config reads the env set above.
 beforeAll(async () => {
   const { config } = await import("../../src/config");
   config.authRateLimit = 10_000;
   config.authIpRateLimit = 10_000;
+  config.uploadRateLimit = 10_000;
+  config.inviteRateLimit = 10_000;
 });

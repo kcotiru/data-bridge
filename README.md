@@ -24,6 +24,15 @@ Full stack in containers: `docker compose up --build`. A one-shot `migrate` serv
 
 Open <http://localhost:3000>. Health check: <http://localhost:3000/api/health>.
 
+## Deployment notes
+
+The browser sends everything through the web app's `/api` rewrite except the file upload, which it posts straight to the API (Next.js caps the bodies it proxies). The API allows that one cross-origin request only from `WEB_ORIGIN`.
+
+- `NEXT_PUBLIC_API_ORIGIN` (web, build time): the API's origin as the browser sees it, for example `https://api.example.com`. Defaults to `http://localhost:4000`. Next inlines it into the client bundle, so set it before `next build` (the web Dockerfile takes it as a build arg).
+- `WEB_ORIGIN`: the web app's exact origin, for example `https://app.example.com`. Required when `NODE_ENV=production`; defaults to `http://localhost:3000` otherwise.
+- `COOKIE_DOMAIN`: set only when web and api run on different hosts, so the session cookie reaches the API too. Leave it empty when both share a host; ports do not separate cookies. The cookie goes to every subdomain of the value you set, so use the narrowest parent you control: put the API under the web host (web on `app.example.com`, API on `api.app.example.com`, `COOKIE_DOMAIN=app.example.com`). Never set it to a domain whose other subdomains you don't control, or the session token reaches them.
+- Web and API must be same-site (same registrable domain), or the browser will not send the `SameSite=Lax` session cookie with the upload.
+
 ## Demo
 
 Log in as `demo@databridge.local` / `databridge-demo` (local demo data only). The seed creates the org "Acme Corp", the datasets Customers (unique email) and Products (unique SKU, with number, boolean and date fields), and the Customers template "Customers CSV".

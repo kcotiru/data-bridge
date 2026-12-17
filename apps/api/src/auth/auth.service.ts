@@ -12,6 +12,8 @@ export const hashToken = (token: string) => createHash("sha256").update(token).d
 export const newSessionToken = () => randomBytes(32).toString("base64url");
 
 const userSelect = { id: true, email: true, name: true } as const;
+// Hashed once at startup with the same defaults as real passwords, for login's unknown-email path.
+const dummyHash = argon2.hash(randomBytes(16).toString("hex"));
 const invalidCredentials = () => ({ code: "INVALID_CREDENTIALS", message: "Invalid email or password" });
 
 // Emails arrive already trimmed and lowercased by the request schemas (auth.controller.ts).
@@ -47,13 +49,12 @@ export class AuthService {
     }
   }
 
-  // ponytail: no dummy-hash timing equalisation for unknown emails; register's 409 already reveals
-  // which emails exist. Add it if register stops doing that.
   async login(input: { email: string; password: string }) {
     const found = await this.prisma.user.findUnique({ where: { email: input.email } });
-    if (!found || !(await argon2.verify(found.passwordHash, input.password))) {
-      throw new UnauthorizedException(invalidCredentials());
-    }
+    // An unknown email still pays for one argon2 verify, so response time does not reveal which emails exist.
+    const ok = await argon2.verify(found?.passwordHash ?? (await dummyHash), input.password);
+    if (!found || !ok) throw new UnauthorizedException(invalidCredentials());
+    await this.prisma.session.deleteMany({ where: { userId: found.id, expiresAt: { lt: new Date() } } });
     const token = await this.createSession(found.id);
     return { user: { id: found.id, email: found.email, name: found.name }, token };
   }

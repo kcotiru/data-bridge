@@ -52,6 +52,9 @@ export class ImportsController {
   }
 
   // Multipart: datasetId then file (any role). The only route the jsonOnly gate lets multipart through.
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: () => config.uploadRateLimit, ttl: 60_000, getTracker: byUser } })
+  @SkipThrottle({ ip: true })
   @Post()
   upload(@Org() org: OrgContext, @CurrentUser() user: AuthUser, @Req() req: Request) {
     return this.imports.upload(org, user.id, req);

@@ -26,6 +26,16 @@ describe("api", () => {
     expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
   });
 
+  it("direct calls go straight to the API origin with the session cookie and no added headers", async () => {
+    fetchMock.mockResolvedValue(json(413, { statusCode: 413, code: "FILE_TOO_LARGE", message: "big" }));
+    const body = new FormData();
+    await expect(api("/orgs/o1/imports", { method: "POST", body, direct: true })).rejects.toMatchObject({ status: 413, code: "FILE_TOO_LARGE" });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://localhost:4000/api/orgs/o1/imports");
+    expect(init.credentials).toBe("include");
+    expect([...new Headers(init.headers).keys()]).toEqual([]);
+  });
+
   it("returns undefined for 204", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     await expect(api("/auth/logout", { method: "POST" })).resolves.toBeUndefined();
