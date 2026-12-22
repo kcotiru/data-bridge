@@ -350,8 +350,8 @@ export class ImportsService {
 
   /**
    * Spec section 9 "Results": confirmed imports, plus the caller's own drafts with mine=1. Two queries (page and
-   * count) on Import(orgId, status, createdAt). Day bounds are computed in tz by Postgres (DST-correct) and compared
-   * against the raw createdAt, so the index still applies.
+   * count) on Import(orgId, status, createdAt); mine=1 uses Import(createdById, orgId, createdAt, id). Day bounds
+   * are computed in tz by Postgres (DST-correct) and compared against the raw createdAt, so the index still applies.
    */
   async history(org: OrgContext, q: HistoryQuery) {
     let bounds: { gte?: Date; lt?: Date } = {};
@@ -396,11 +396,14 @@ export class ImportsService {
     return { ...rest, datasetName: dataset.name, suggestedConfig: { mappings: suggestMappings(imp.headers, fields) } };
   }
 
-  /** One groupBy gives the breakdown and the total; one page read on ImportRowError(importId, rowNumber). */
+  /**
+   * One page read on ImportRowError(importId, rowNumber). Page 1 also runs one groupBy (a scan over every error
+   * of the import) for the breakdown and the total; later pages return both as null and the client keeps page 1's.
+   */
   async errors(org: OrgContext, id: string, q: ErrorsQuery) {
     await this.owned(org, id);
     const [groups, items] = await Promise.all([
-      this.prisma.importRowError.groupBy({ by: ["errorType"], where: { importId: id }, _count: true }),
+      q.page === 1 ? this.prisma.importRowError.groupBy({ by: ["errorType"], where: { importId: id }, _count: true }) : null,
       this.prisma.importRowError.findMany({
         where: { importId: id, errorType: q.errorType },
         orderBy: [{ rowNumber: "asc" }, { id: "asc" }],
@@ -409,6 +412,7 @@ export class ImportsService {
         select: { id: true, phase: true, ...errorSelect },
       }),
     ]);
+    if (!groups) return { items, total: null, breakdown: null };
     const breakdown = Object.fromEntries(groups.map((g) => [g.errorType, g._count])) as Partial<Record<ErrorType, number>>;
     const total = q.errorType ? (breakdown[q.errorType] ?? 0) : groups.reduce((n, g) => n + g._count, 0);
     return { items, total, breakdown };

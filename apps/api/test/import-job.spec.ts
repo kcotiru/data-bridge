@@ -148,6 +148,45 @@ describe("import job, confirm, cancel, retry", () => {
     expect(await t.prisma.importRowError.count({ where: { importId: id, phase: "IMPORT" } })).toBe(0);
   });
 
+  it("a statement failing inside a batch rolls the whole batch back; the retry completes it", async () => {
+    const { id, datasetId } = await confirmed();
+    // Fails the unique-value insert of batch 4 (rows 32-41), after its records were inserted in the same transaction.
+    await t.prisma.$executeRawUnsafe(`CREATE FUNCTION test_boom() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.value = 'u30@x.com' THEN RAISE EXCEPTION 'boom'; END IF; RETURN NEW; END $$`);
+    await t.prisma.$executeRawUnsafe(`CREATE TRIGGER test_boom BEFORE INSERT ON "RecordUniqueValue" FOR EACH ROW EXECUTE FUNCTION test_boom()`);
+    try {
+      await expect(runImport(id, deps)).rejects.toThrow();
+    } finally {
+      await t.prisma.$executeRawUnsafe(`DROP TRIGGER test_boom ON "RecordUniqueValue"`);
+      await t.prisma.$executeRawUnsafe(`DROP FUNCTION test_boom()`);
+    }
+    expect(await get(id)).toMatchObject({ status: "PROCESSING", checkpointRow: 31, processedRows: 30, successCount: 28 });
+    expect(await assertConsistent(datasetId)).toBe(28);
+
+    await runImport(id, deps);
+    expect(await get(id)).toMatchObject({ status: "COMPLETED_WITH_ERRORS", successCount: VALID, failedCount: 3, processedRows: 55 });
+    expect(await assertConsistent(datasetId)).toBe(VALID);
+  });
+
+  it("a connection killed inside a batch fails the batch without crashing the process; the retry completes it", async () => {
+    const { id, datasetId } = await confirmed();
+    // The server ends the job's own session (FATAL) during batch 4: pg emits "error" on the checked-out client.
+    await t.prisma.$executeRawUnsafe(`CREATE FUNCTION test_kill() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.value = 'u30@x.com' THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF; RETURN NEW; END $$`);
+    await t.prisma.$executeRawUnsafe(`CREATE TRIGGER test_kill BEFORE INSERT ON "RecordUniqueValue" FOR EACH ROW EXECUTE FUNCTION test_kill()`);
+    try {
+      await expect(runImport(id, deps)).rejects.toThrow();
+    } finally {
+      await t.prisma.$executeRawUnsafe(`DROP TRIGGER test_kill ON "RecordUniqueValue"`);
+      await t.prisma.$executeRawUnsafe(`DROP FUNCTION test_kill()`);
+    }
+    expect(await get(id)).toMatchObject({ status: "PROCESSING", checkpointRow: 31, successCount: 28 });
+
+    await runImport(id, deps);
+    expect(await get(id)).toMatchObject({ status: "COMPLETED_WITH_ERRORS", successCount: VALID, failedCount: 3, processedRows: 55 });
+    expect(await assertConsistent(datasetId)).toBe(VALID);
+  });
+
   it("resume rebuilds the in-file duplicate sets: a duplicate after the checkpoint of an invalid row before it is still skipped", async () => {
     const owner = await dataset();
     // Row 4 (batch 1) claims d@x.com but is invalid (empty name), so it is never inserted. Row 17 (batch 2)

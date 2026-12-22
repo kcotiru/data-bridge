@@ -187,6 +187,8 @@ export function InvitationsTable({ orgId, orgName, viewerRole, onInvite }: {
         )}
       </div>
       {content}
+      {/* The API caps the list at 200, like datasets. */}
+      {list?.length === 200 && <p className="text-sm text-muted-foreground">Showing the first 200 invitations, oldest first.</p>}
       <ConfirmDialog
         open={revoke.open}
         onOpenChange={(open) => setRevoke((r) => ({ ...r, open }))}

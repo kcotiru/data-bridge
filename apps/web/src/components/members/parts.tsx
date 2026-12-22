@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableBody, TableCell, TableRow } from "@/components/ui/table";
+import { formatter } from "@/lib/intl";
 import { type Role, roles } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 
@@ -30,10 +31,10 @@ export function InvitationStatusBadge({ status }: { status: InvitationStatus }) 
   );
 }
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-export const formatDate = (iso: string) => dateFormat.format(new Date(iso));
-export const formatDateTime = (iso: string) => dateTimeFormat.format(new Date(iso));
+const dateFormat = formatter((locale, timeZone) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone }));
+const dateTimeFormat = formatter((locale, timeZone) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone }));
+export const formatDate = (iso: string) => dateFormat().format(new Date(iso));
+export const formatDateTime = (iso: string) => dateTimeFormat().format(new Date(iso));
 
 /** Rows of h-4 bars under the real header while the list loads; the caller sets aria-busy. */
 export function SkeletonRows({ rows, columns }: { rows: number; columns: number }) {

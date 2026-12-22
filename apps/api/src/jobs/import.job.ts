@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { Prisma } from "../generated/prisma/client";
 import { importConfigSchema } from "../imports/config.schema";
 import { readCsv } from "../pipeline/csv";
 import { normalizeUnique } from "../pipeline/normalize";
@@ -53,26 +54,45 @@ export async function runImport(importId: string, { prisma, storage, config, hoo
   let failed = imp.failedCount;
   let batchIndex = 0;
 
-  /** Commits one batch; false if the import was cancelled or another run moved the checkpoint. */
+  /**
+   * Commits one batch; false if the import was cancelled or another run moved the checkpoint. Runs on a plain pg
+   * client from the adapter's pool, not the Prisma client: Prisma's per-row work was half the job's time at 100k
+   * rows. Every value is still a bind parameter (Prisma.sql builds the text and values).
+   */
   const commit = async (rows: Row[], invalid: number, size: number, lastRow: number): Promise<boolean> => {
-    const outcome = await prisma.$transaction(
-      async (tx) => {
+    const client = await prisma.pool.connect();
+    const sql = async <T>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
+      const q = Prisma.sql(strings, ...values);
+      return (await client.query({ text: q.text, values: q.values })).rows as T;
+    };
+    let outcome: "ok" | "stop";
+    let broken: Error | undefined;
+    // A checked-out client has no pool listener: without this, a dropped connection or a server FATAL (including
+    // transaction_timeout) is an unhandled "error" event that crashes the worker. The batch fails on its next query.
+    const onError = (err: Error) => (broken ??= err);
+    client.on("error", onError);
+    try {
+      // Bounds the whole transaction like Prisma's { timeout: 30_000 }: past it the server ends the session.
+      // Waiters on the advisory lock queue behind the batches of every other import into this dataset (N-1 batches
+      // for N concurrent imports), each a fraction of a second at 500 rows.
+      await client.query("BEGIN; SET LOCAL transaction_timeout = 30000");
+      outcome = await (async () => {
         // Advisory lock first: holding the dataset share lock while waiting for it would deadlock with the
         // recordCount UPDATE of the batch that holds it.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${imp.datasetId}))`;
-        const ds = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Dataset" WHERE id = ${imp.datasetId} AND "orgId" = ${imp.orgId} FOR SHARE`;
+        await sql`SELECT pg_advisory_xact_lock(hashtext(${imp.datasetId}))`;
+        const ds = await sql<unknown[]>`SELECT 1 FROM "Dataset" WHERE id = ${imp.datasetId} AND "orgId" = ${imp.orgId} FOR SHARE`;
         if (ds.length === 0) return "stop" as const;
-        const [cur] = await tx.$queryRaw<{ checkpointRow: number; cancelRequestedAt: Date | null; status: string }[]>`
+        const [cur] = await sql<{ checkpointRow: number; cancelRequestedAt: Date | null; status: string }[]>`
           SELECT "checkpointRow", "cancelRequestedAt", status::text FROM "Import" WHERE id = ${importId} FOR UPDATE`;
         // A moved checkpoint means another run of this import committed past us (an orphan or repeated job): stop.
         if (!cur || cur.status !== "PROCESSING" || cur.checkpointRow !== checkpoint) return "stop" as const;
         if (cur.cancelRequestedAt) {
-          await tx.import.update({ where: { id: importId }, data: { status: "CANCELLED", finishedAt: new Date() } });
+          await sql`UPDATE "Import" SET status = 'CANCELLED', "finishedAt" = ${new Date()} WHERE id = ${importId}`;
           return "stop" as const;
         }
 
         // One lookup per batch, shared with the validation job.
-        const taken = await takenValues(tx, imp.datasetId, rows.flatMap((r) => r.unique));
+        const taken = await takenValues({ $queryRaw: sql }, imp.datasetId, rows.flatMap((r) => r.unique));
         const errors: RowError[] = [];
         const insert: Row[] = [];
         for (const r of rows) {
@@ -83,42 +103,54 @@ export async function runImport(importId: string, { prisma, storage, config, hoo
         }
         const clashed = rows.length - insert.length;
 
+        // Ids are UUIDv7 like Prisma's @default(uuid(7)), from Postgres 18's uuidv7() (monotonic within a statement).
+        // ON CONFLICT DO NOTHING: (importId, rowNumber) is the idempotency key. data is JSON text of a plain copy of
+        // processRow's null-prototype values: exactly the field keys, nothing inherited.
         const created =
           insert.length === 0
             ? []
-            : await tx.record.createManyAndReturn({
-                // A plain copy of processRow's null-prototype values: exactly the field keys, nothing inherited.
-                data: insert.map((r) => ({ orgId: imp.orgId, datasetId: imp.datasetId, importId, rowNumber: r.rowNumber, data: { ...r.values } })),
-                skipDuplicates: true, // ON CONFLICT DO NOTHING: (importId, rowNumber) is the idempotency key
-                select: { id: true, rowNumber: true },
-              });
+            : await sql<{ id: string; rowNumber: number }[]>`
+                INSERT INTO "Record" (id, "orgId", "datasetId", "importId", "rowNumber", data)
+                SELECT uuidv7()::text, ${imp.orgId}, ${imp.datasetId}, ${importId}, r, d
+                FROM unnest(${insert.map((r) => r.rowNumber)}::int[], ${insert.map((r) => JSON.stringify({ ...r.values }))}::jsonb[]) AS t(r, d)
+                ON CONFLICT DO NOTHING
+                RETURNING id, "rowNumber"`;
         const recordOf = new Map(created.map((c) => [c.rowNumber, c.id]));
         const values = insert.flatMap((r) => {
           const recordId = recordOf.get(r.rowNumber);
-          return recordId ? r.unique.map((u) => ({ datasetId: imp.datasetId, fieldId: u.fieldId, value: u.value, recordId })) : [];
+          return recordId ? r.unique.map((u) => ({ fieldId: u.fieldId, value: u.value, recordId })) : [];
         });
-        if (values.length > 0) await tx.recordUniqueValue.createMany({ data: values });
-        if (errors.length > 0) await tx.importRowError.createMany({ data: errors.map((e) => ({ ...e, importId, phase: "IMPORT" as const })) });
+        if (values.length > 0) {
+          await sql`
+            INSERT INTO "RecordUniqueValue" ("datasetId", "fieldId", value, "recordId")
+            SELECT ${imp.datasetId}, f, v, r FROM unnest(${values.map((v) => v.fieldId)}::text[], ${values.map((v) => v.value)}::text[], ${values.map((v) => v.recordId)}::text[]) AS t(f, v, r)`;
+        }
+        if (errors.length > 0) {
+          await sql`
+            INSERT INTO "ImportRowError" (id, "importId", "rowNumber", "sourceColumn", "fieldKey", "errorType", message, phase)
+            SELECT uuidv7()::text, ${importId}, n, c, k, e, m, 'IMPORT'
+            FROM unnest(${errors.map((e) => e.rowNumber)}::int[], ${errors.map((e) => e.sourceColumn)}::text[], ${errors.map((e) => e.fieldKey)}::text[],
+              ${errors.map((e) => e.errorType)}::"ErrorType"[], ${errors.map((e) => e.message)}::text[]) AS t(n, c, k, e, m)`;
+        }
 
         const inserted = created.length;
-        await tx.import.update({
-          where: { id: importId },
-          data: {
-            successCount: { increment: inserted },
-            failedCount: { increment: clashed + invalid },
-            processedRows: { increment: size },
-            checkpointRow: lastRow,
-          },
-        });
-        // Raw SQL so Dataset.updatedAt does not move.
-        if (inserted > 0) await tx.$executeRaw`UPDATE "Dataset" SET "recordCount" = "recordCount" + ${inserted} WHERE id = ${imp.datasetId}`;
+        await sql`
+          UPDATE "Import" SET "successCount" = "successCount" + ${inserted}, "failedCount" = "failedCount" + ${clashed + invalid},
+            "processedRows" = "processedRows" + ${size}, "checkpointRow" = ${lastRow}
+          WHERE id = ${importId}`;
+        // Dataset.updatedAt does not move.
+        if (inserted > 0) await sql`UPDATE "Dataset" SET "recordCount" = "recordCount" + ${inserted} WHERE id = ${imp.datasetId}`;
         failed += clashed + invalid;
         return "ok" as const;
-      },
-      // Waiters on the advisory lock queue behind the batches of every other import into this dataset (N-1 batches
-      // for N concurrent imports), each a fraction of a second at 500 rows.
-      { timeout: 30_000 },
-    );
+      })();
+      await client.query("COMMIT");
+    } catch (e) {
+      await client.query("ROLLBACK").catch((err: Error) => (broken ??= err)); // a dead connection leaves the pool
+      throw e;
+    } finally {
+      client.removeListener("error", onError);
+      client.release(broken);
+    }
     if (outcome === "stop") return false;
     checkpoint = lastRow;
     await hooks?.afterBatchCommit?.(++batchIndex);

@@ -317,6 +317,8 @@ describe("import results: history, detail, errors, failed-rows CSV, delete", () 
       expect(res.body.items[0]).toMatchObject({ rowNumber: 3, sourceColumn: "Email", fieldKey: "email", errorType: "INVALID_EMAIL", message: '"bob@" is not a valid email address' });
       const page3 = await owner.agent.get(`${imp.url}/errors?pageSize=5&page=3`).expect(200);
       expect(page3.body.items.map((e: { rowNumber: number }) => e.rowNumber)).toEqual([14, 15]);
+      // The client keeps page 1's breakdown and total; later pages skip the scan over every error.
+      expect(page3.body).toMatchObject({ total: null, breakdown: null });
     });
 
     it("filters by errorType; the breakdown stays whole", async () => {
@@ -337,6 +339,26 @@ describe("import results: history, detail, errors, failed-rows CSV, delete", () 
       }
       await b.agent.get(`/api/orgs/${b.orgId}/imports/${imp.id}/errors`).expect(404);
     });
+
+    it.runIf(process.env.PERF)("perf: page 1 and page 2 at 1M errors", async () => {
+      const owner = await dataset();
+      const imp = await validated(owner);
+      await t.prisma.$executeRaw`
+        INSERT INTO "ImportRowError" (id, "importId", "rowNumber", "errorType", message, phase)
+        SELECT gen_random_uuid(), ${imp.id}, 100 + g, (ARRAY['INVALID_EMAIL','INVALID_NUMBER','REQUIRED_MISSING']::"ErrorType"[])[1 + g % 3], 'x', 'VALIDATION'
+        FROM generate_series(1, 1000000) g`;
+      await t.prisma.$executeRaw`ANALYZE "ImportRowError"`;
+      for (const page of [1, 2]) {
+        const ms: number[] = [];
+        for (let i = 0; i < 7; i++) {
+          const start = performance.now();
+          await owner.agent.get(`${imp.url}/errors?page=${page}`).expect(200);
+          ms.push(performance.now() - start);
+        }
+        ms.sort((a, b) => a - b);
+        console.log(`PERF errors page ${page} at 1M errors: median ${Math.round(ms[3])} ms (min ${Math.round(ms[0])}, max ${Math.round(ms[6])})`);
+      }
+    }, 300_000);
   });
 
   describe("GET failed-rows.csv", () => {

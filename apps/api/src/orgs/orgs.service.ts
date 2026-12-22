@@ -47,12 +47,14 @@ export class OrgsService {
     return { ...o, role: org.role };
   }
 
-  // ponytail: no pagination; an org's member count is small in this MVP. Add cursor paging if orgs grow large.
+  // ponytail: first 200 members by join date, no paging (like datasets: the client reads length 200 as capped).
+  // Add cursor paging if orgs grow large.
   async members(org: OrgContext) {
     const rows = await this.prisma.membership.findMany({
       where: { orgId: org.orgId },
       select: memberSelect,
       orderBy: { createdAt: "asc" },
+      take: 200,
     });
     return rows.map(toMember);
   }

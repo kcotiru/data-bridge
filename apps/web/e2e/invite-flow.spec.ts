@@ -33,7 +33,7 @@ test("an invited user registers with the locked email and lands in the org", asy
   await guestPage.getByRole("button", { name: "Accept invitation" }).click();
   await guestPage.waitForURL(new RegExp(`/orgs/${owner}/`));
   await guestPage.goto(`/orgs/${owner}/members`);
-  await expect(guestPage.getByRole("heading", { name: "Members" })).toBeVisible();
+  await expect(guestPage.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
   await expect(guestPage.getByRole("row", { name: /Ida Invitee.*Admin/ })).toBeVisible();
   await guest.close();
 });

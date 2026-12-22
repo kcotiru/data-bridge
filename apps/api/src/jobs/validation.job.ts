@@ -24,7 +24,7 @@ const log = new Logger("ValidationJob");
  * seq-scan the table. Shared by the validation and import jobs so the measured shape cannot drift.
  */
 export async function takenValues(
-  db: Pick<Prisma.TransactionClient, "$queryRaw">,
+  db: { $queryRaw<T>(query: TemplateStringsArray, ...values: Prisma.Sql[]): PromiseLike<T> }, // Prisma, or the import job's pg client
   datasetId: string,
   items: Iterable<{ fieldId: string; value: string }>,
 ): Promise<Map<string, Set<string>>> {

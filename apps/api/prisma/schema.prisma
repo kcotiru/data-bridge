@@ -9,8 +9,8 @@ datasource db {
 
 // ponytail: foreign keys whose parent is never deleted in the MVP (User, Organization)
 // are not indexed on their own: Session.userId, User.lastOrgId, Invitation.orgId and
-// every *ById column, AuditEvent.actorId included. Add those indexes if user or org deletion ships, or a query starts
-// filtering on them.
+// every *ById column except Import.createdById (history mine=1 filters on it), AuditEvent.actorId
+// included. Add those indexes if user or org deletion ships, or a query starts filtering on them.
 //
 // Record, MappingTemplate and Import reference Dataset by (orgId, datasetId), so their
 // denormalized orgId always equals the dataset's org; they cascade from Organization
@@ -228,8 +228,9 @@ model MappingTemplate {
   dataset   Dataset @relation(fields: [orgId, datasetId], references: [orgId, id], onDelete: Cascade)
   createdBy User    @relation(fields: [createdById], references: [id])
 
-  @@unique([datasetId, name]) // template names are unique per dataset (create maps P2002 to 409 NAME_TAKEN)
-  @@index([orgId, datasetId]) // templates listed per dataset; leading index for the FK
+  // Template names are unique per dataset (create maps P2002 to 409 NAME_TAKEN). Also serves the per-dataset
+  // list (ORDER BY name) and the (orgId, datasetId) FK cascade, since datasetId alone identifies the dataset.
+  @@unique([datasetId, name])
 }
 
 model Import {
@@ -270,6 +271,9 @@ model Import {
   @@index([orgId, status, createdAt, processedRows], map: "Import_orgId_status_createdAt_idx")
   @@index([orgId, datasetId])
   @@index([orgId, createdAt, id])
+  // History with mine=1 (WHERE orgId, createdById, status ORDER BY createdAt DESC, id DESC); leads with
+  // createdById so it also serves the User FK if user deletion ships.
+  @@index([createdById, orgId, createdAt, id])
 }
 
 model ImportRowError {

@@ -49,9 +49,10 @@ export function AppSidebar({ orgId }: { orgId: string | null }) {
                       // No tooltip while disabled: TooltipTrigger would drop `disabled` from the button.
                       tooltip={orgId === null ? undefined : label}
                       disabled={orgId === null}
+                      // No prefetch: every page load fetched each of these routes twice in the background (perf review).
                       render={
                         orgId === null ? undefined : (
-                          <Link href={href} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)} />
+                          <Link href={href} prefetch={false} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)} />
                         )
                       }
                     >

@@ -74,12 +74,14 @@ export class InvitationsService {
     return { invitation, url: `/invite/${token}` };
   }
 
-  // ponytail: no pagination; pending invites per org stay small in this MVP. Add cursor paging if they grow.
+  // ponytail: first 200 pending invitations, no paging (like datasets: the client reads length 200 as capped).
+  // Add cursor paging if they grow.
   async list(org: OrgContext) {
     const rows = await this.prisma.invitation.findMany({
       where: { orgId: org.orgId, status: "PENDING" },
       select: { ...inviteSelect, invitedBy: { select: { id: true, name: true } } },
       orderBy: { createdAt: "asc" },
+      take: 200,
     });
     return rows.map((i) => ({ ...i, status: shownStatus(i) }));
   }

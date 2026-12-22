@@ -69,6 +69,16 @@ describe("orgs", () => {
     expect(typeof res.body[0].joinedAt).toBe("string");
   });
 
+  it("GET /orgs/:orgId/members returns the first 200 by join date", async () => {
+    const { orgId, owner } = await orgWith();
+    const users = Array.from({ length: 200 }, (_, i) => ({ id: crypto.randomUUID(), email: `cap${i}@example.com`, name: `Cap ${i}`, passwordHash: "x" }));
+    await t.prisma.user.createMany({ data: users });
+    await t.prisma.membership.createMany({ data: users.map((u) => ({ userId: u.id, orgId, role: "MEMBER" as const })) });
+    const res = await owner.agent.get(`/api/orgs/${orgId}/members`).expect(200);
+    expect(res.body).toHaveLength(200);
+    expect(res.body[0]).toMatchObject({ userId: owner.user.id });
+  });
+
   it("ADMIN cannot change an OWNER's role or remove an OWNER (403)", async () => {
     const { orgId, owner, others } = await orgWith("ADMIN");
     const admin = others[0];

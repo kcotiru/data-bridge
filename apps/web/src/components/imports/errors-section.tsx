@@ -15,13 +15,15 @@ import { api, apiPath } from "@/lib/api";
 import { formatCount } from "@/lib/field-types";
 import { pageCount } from "@/lib/pagination";
 import { type ErrorType, errorTypeOrder, errorTypes, type RowError } from "./error-types";
+import { withPageOneCounts } from "./logic";
 
 const PAGE_SIZE = 50;
 const MAX_PAGES = 10_000;
 type ErrorsPage = {
   items: (RowError & { id: string; phase: "VALIDATION" | "IMPORT" })[];
-  total: number;
-  breakdown: Partial<Record<ErrorType, number>>;
+  /** Page 1 only; null on later pages (withPageOneCounts). */
+  total: number | null;
+  breakdown: Partial<Record<ErrorType, number>> | null;
 };
 
 export function ErrorTypeBadge({ type }: { type: ErrorType }) {
@@ -47,20 +49,24 @@ export function ErrorsSection({ orgId, importId, fields, showStage, running }: {
   const frameRef = useRef<HTMLDivElement>(null);
   const [errorType, setErrorType] = useState<ErrorType | null>(null);
   const [page, setPage] = useState(1);
-  const errors = useQuery({
-    queryKey: ["import-errors", orgId, importId, errorType ?? "all", page],
+  const errorsPage = (n: number) => ({
+    queryKey: ["import-errors", orgId, importId, errorType ?? "all", n],
     queryFn: () =>
       api<ErrorsPage>(
-        `${apiPath`/orgs/${orgId}/imports/${importId}/errors`}?${new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE), ...(errorType && { errorType }) })}`,
+        `${apiPath`/orgs/${orgId}/imports/${importId}/errors`}?${new URLSearchParams({ page: String(n), pageSize: String(PAGE_SIZE), ...(errorType && { errorType }) })}`,
       ),
     placeholderData: keepPreviousData,
   });
+  const errors = useQuery(errorsPage(page));
+  // Later pages carry no total or breakdown: page 1 (the same query on page 1) supplies them.
+  const pageOne = useQuery(errorsPage(1));
   const columns = showStage ? 6 : 5;
 
-  if (errors.isError && !errors.data) {
-    return <LoadError title="Couldn't load the row errors" retrying={errors.isFetching} onRetry={() => void errors.refetch()} />;
+  const failed = [errors, pageOne].find((q) => q.isError && !q.data);
+  if (failed) {
+    return <LoadError title="Couldn't load the row errors" retrying={failed.isFetching} onRetry={() => void failed.refetch()} />;
   }
-  const data = errors.data;
+  const data = withPageOneCounts(errors.data, pageOne.data);
   const counts = data
     ? errorTypeOrder.filter((t) => data.breakdown[t]).sort((a, b) => data.breakdown[b]! - data.breakdown[a]!) // stable: ties keep section 7 order
     : [];

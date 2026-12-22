@@ -92,3 +92,17 @@ export function importActions(imp: Pick<Import, "status" | "cancelRequestedAt" |
     download: (s === "COMPLETED_WITH_ERRORS" || s === "FAILED" || s === "CANCELLED") && errorRows,
   } as { retry: boolean; cancel: "ready" | "cancelling" | null; download: boolean };
 }
+
+type Counts<B> = { total: number | null; breakdown: B | null };
+/**
+ * `GET /imports/:id/errors` sends `total` and `breakdown` on page 1 only (null after it, so the groupBy runs
+ * once). Fills them in from page 1's response; undefined until both are known.
+ */
+export function withPageOneCounts<P extends Counts<B>, B>(
+  page: P | undefined,
+  pageOne: Counts<B> | undefined,
+): (P & { total: number; breakdown: B }) | undefined {
+  const total = page?.total ?? pageOne?.total;
+  const breakdown = page?.breakdown ?? pageOne?.breakdown;
+  return page && total != null && breakdown != null ? { ...page, total, breakdown } : undefined;
+}

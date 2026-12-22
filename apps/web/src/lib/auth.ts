@@ -30,9 +30,9 @@ export type Org = { id: string; name: string; role: Role };
 
 /**
  * `["org", orgId]`. The API also stores it as the user's lastOrgId, so only call it for the route's org.
- * staleTime 0 refetches on every mount, so switching back to an org records it again server-side;
- * the cached `["me"]` follows, so `/` and /profile use the org the user is in now. Pages under the org
- * layout pass `refetchOnMount: false`: they read the layout's copy and add no GET of their own.
+ * The default 30 s staleTime: switching back to an org refetches (and records it again server-side) once
+ * the copy is 30 s old; the cached `["me"]` follows, so `/` and /profile use the org the user is in now.
+ * Pages under the org layout pass `refetchOnMount: false`: they read the layout's copy and add no GET of their own.
  */
 export function useOrg(orgId: string, { refetchOnMount = true } = {}) {
   const queryClient = useQueryClient();
@@ -43,7 +43,6 @@ export function useOrg(orgId: string, { refetchOnMount = true } = {}) {
       queryClient.setQueryData<Me>(["me"], (old) => old && { ...old, lastOrgId: orgId });
       return org;
     },
-    staleTime: 0,
     refetchOnMount,
   });
 }

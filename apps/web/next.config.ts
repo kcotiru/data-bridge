@@ -4,6 +4,8 @@ const apiUrl = process.env.API_URL ?? "http://localhost:4000";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Baked in like the rewrite, for the server-side first fetch (src/lib/prefetch.ts); the runtime image has no API_URL.
+  env: { API_URL: apiUrl },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },

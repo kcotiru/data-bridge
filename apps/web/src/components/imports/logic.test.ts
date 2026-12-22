@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { durationLabel, hasFilters, historyApiSearch, historySearch, importActions, importHref, parseHistoryFilters } from "./logic";
+import { durationLabel, hasFilters, withPageOneCounts, historyApiSearch, historySearch, importActions, importHref, parseHistoryFilters } from "./logic";
 
 const parse = (qs: string) => parseHistoryFilters(new URLSearchParams(qs));
 const ID = "0b9f4c1e-7a2d-4e8b-9c3f-5d6a7b8c9d0e";
@@ -109,4 +109,19 @@ describe("importActions", () => {
     ["cancelled with failed rows: download", { ...imp, status: "CANCELLED", failedCount: 1 }, { ...none, download: true }],
     ["a draft: nothing", { ...imp, status: "VALIDATED", invalidRows: 4 }, none],
   ])("%s", (_, input, expected) => expect(importActions(input)).toEqual(expected));
+});
+
+describe("withPageOneCounts", () => {
+  const pageOne = { items: [{ id: "a" }], total: 120, breakdown: { REQUIRED: 80, INVALID_EMAIL: 40 } };
+
+  it("keeps page 1's total and breakdown on later pages, where the API sends null", () => {
+    const pageTwo = { items: [{ id: "b" }], total: null, breakdown: null };
+    expect(withPageOneCounts(pageTwo, pageOne)).toEqual({ items: [{ id: "b" }], total: 120, breakdown: { REQUIRED: 80, INVALID_EMAIL: 40 } });
+  });
+
+  it("returns page 1 as it is, and nothing while page 1's counts are not loaded", () => {
+    expect(withPageOneCounts(pageOne, pageOne)).toEqual(pageOne);
+    expect(withPageOneCounts({ items: [], total: null, breakdown: null }, undefined)).toBeUndefined();
+    expect(withPageOneCounts(undefined, pageOne)).toBeUndefined();
+  });
 });

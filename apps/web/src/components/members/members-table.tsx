@@ -214,6 +214,8 @@ export function MembersTable({ orgId, orgName, viewer }: {
           </Table>
         </TableFrame>
       )}
+      {/* The API caps the list at 200, like datasets. */}
+      {members.data?.length === 200 && <p className="text-sm text-muted-foreground">Showing the first 200 members by join date.</p>}
 
       <ConfirmDialog
         open={promote.open}

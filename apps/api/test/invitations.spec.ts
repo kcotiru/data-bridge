@@ -62,6 +62,16 @@ describe("invitations", () => {
     await other!.agent.get(`/api/orgs/${orgId}/invitations`).expect(403);
   });
 
+  it("GET /orgs/:orgId/invitations returns at most 200 pending invitations", async () => {
+    const { orgId, owner } = await orgWith();
+    const expiresAt = new Date(Date.now() + 86_400_000);
+    await t.prisma.invitation.createMany({
+      data: Array.from({ length: 201 }, (_, i) => ({ orgId, email: `cap${i}@example.com`, role: "MEMBER" as const, tokenHash: `cap${i}`, invitedById: owner.user.id, expiresAt })),
+    });
+    const res = await owner.agent.get(`/api/orgs/${orgId}/invitations`).expect(200);
+    expect(res.body).toHaveLength(200);
+  });
+
   it("non-member gets 404 and invalid body gets 400", async () => {
     const { orgId, owner } = await orgWith();
     const stranger = await registerUser(t.app);
