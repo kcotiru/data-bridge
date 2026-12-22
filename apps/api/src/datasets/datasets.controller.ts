@@ -27,8 +27,10 @@ const fieldList = <T extends z.ZodType<{ key: string; id?: string }>>(item: T) =
 const name = z.string().trim().min(1).max(100);
 const description = z.string().trim().max(1000);
 const createSchema = z.strictObject({ name, description: description.optional(), fields: fieldList(newField) });
-const updateSchema = z.strictObject({ name: name.optional(), description: description.nullable().optional() });
-const fieldsSchema = z.strictObject({ fields: fieldList(newField.extend({ id: z.uuid().optional() })) });
+// version: the Dataset.version the client loaded (optimistic concurrency, 409 STALE_DATASET when it moved).
+const version = z.number().int().min(0).max(2_147_483_647);
+const updateSchema = z.strictObject({ name: name.optional(), description: description.nullable().optional(), version });
+const fieldsSchema = z.strictObject({ fields: fieldList(newField.extend({ id: z.uuid().optional() })), version });
 // ponytail: offset capped at 10k rows; keyset on (createdAt DESC, id) if deep paging is needed
 const recordsQuery = z
   .strictObject({
@@ -61,13 +63,14 @@ export class DatasetsController {
   @Roles("OWNER", "ADMIN")
   @Patch(":datasetId")
   update(@Org() org: OrgContext, @Param("datasetId") id: string, @Body(new ZodPipe(updateSchema)) body: z.infer<typeof updateSchema>) {
-    return this.datasets.update(org, id, body);
+    const { version, ...data } = body;
+    return this.datasets.update(org, id, version, data);
   }
 
   @Roles("OWNER", "ADMIN")
   @Put(":datasetId/fields")
   replaceFields(@Org() org: OrgContext, @Param("datasetId") id: string, @Body(new ZodPipe(fieldsSchema)) body: z.infer<typeof fieldsSchema>) {
-    return this.datasets.replaceFields(org, id, body.fields);
+    return this.datasets.replaceFields(org, id, body.version, body.fields);
   }
 
   @Roles("OWNER", "ADMIN")

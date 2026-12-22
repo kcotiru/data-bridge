@@ -2,20 +2,17 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Post, UseGuards } from 
 import { z } from "zod";
 import { CurrentUser, type AuthUser } from "../auth/decorators";
 import { ZodPipe } from "../common/zod.pipe";
-import { importConfigSchema } from "../imports/config.schema";
+import { importConfigSchema, wellFormed } from "../imports/config.schema";
 import { OrgMemberGuard } from "../orgs/org-member.guard";
 import { Org, type OrgContext } from "../orgs/roles.decorator";
 import { TemplatesService } from "./templates.service";
 
-const NUL = String.fromCharCode(0);
-// With the u flag \p{Cs} matches only unpaired surrogates: the same test as String#isWellFormed (ES2024, not in our TS lib).
-const LONE_SURROGATE = /\p{Cs}/u;
 const name = z
   .string()
   .trim()
   .min(1)
   .max(100)
-  .refine((s) => !s.includes(NUL) && !LONE_SURROGATE.test(s), "Name must be valid text without NUL characters");
+  .refine(wellFormed, "Name must be valid text without NUL characters");
 const createSchema = z.strictObject({ name, config: importConfigSchema });
 
 // Any role (spec section 8). Applying a template happens in the client.

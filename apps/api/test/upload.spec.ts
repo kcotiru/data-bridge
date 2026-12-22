@@ -199,6 +199,7 @@ describe("imports upload", () => {
     // errors from the route keep the headers, so the browser can read the code
     const bad = await upload(agent, url, "not-a-uuid", "a\n1\n").set("Sec-Fetch-Site", "same-site").set("Origin", config.webOrigin);
     expect(bad.status).toBe(400);
+    expect(bad.body).toMatchObject({ code: "VALIDATION_FAILED", details: { reason: "INVALID_DATASET_ID" } });
     expect(bad.headers["access-control-allow-origin"]).toBe(config.webOrigin);
   });
 

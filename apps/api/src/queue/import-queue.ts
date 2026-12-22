@@ -4,7 +4,7 @@ import IORedis from "ioredis";
 import { config } from "../config";
 
 export const QUEUE_NAME = "imports";
-/** seq is set on run jobs: the importRunSeq they were enqueued for. */
+/** seq: the importRunSeq the job was enqueued for (validate and run jobs); a job whose seq is no longer current exits. */
 export type ImportJobData = { importId: string; seq?: number };
 
 // BullMQ 6 rejects a custom jobId with ":" unless it has exactly three parts, so the spec's
@@ -18,8 +18,8 @@ export class ImportQueue implements OnModuleDestroy {
   private readonly connection = new IORedis(config.redisUrl, { maxRetriesPerRequest: 1, connectTimeout: 5_000, commandTimeout: 5_000 });
   private readonly queue = new Queue<ImportJobData>(QUEUE_NAME, { connection: this.connection });
 
-  async enqueueValidate(importId: string): Promise<void> {
-    await this.queue.add("validate", { importId }, { jobId: `import.${importId}.validate.${Date.now()}`, attempts: 1 });
+  async enqueueValidate(importId: string, seq: number): Promise<void> {
+    await this.queue.add("validate", { importId, seq }, { jobId: `import.${importId}.validate.${Date.now()}`, attempts: 1 });
   }
 
   async enqueueRun(importId: string, seq: number): Promise<void> {

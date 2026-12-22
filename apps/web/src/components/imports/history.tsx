@@ -6,6 +6,7 @@ import { useEffect, useId, useRef } from "react";
 import type { DatasetSummary } from "@/components/datasets/schema";
 import { formatDateTime, SkeletonRows, TableFrame } from "@/components/members/parts";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api, apiPath } from "@/lib/api";
 import { formatCount } from "@/lib/field-types";
 import { ImportStatusBadge, importStatuses, type ImportStatus } from "./import-status-badge";
-import { HISTORY_STATUSES, type HistoryFilters, type HistoryStatus, hasFilters } from "./logic";
+import { HISTORY_STATUSES, type HistoryFilters, type HistoryStatus, hasFilters, importHref } from "./logic";
 
 /** `GET /imports` item (apps/api imports.service.ts importListSelect). */
 export type ImportListItem = {
@@ -38,12 +39,11 @@ const cell = "flex flex-col gap-2 sm:w-44";
 /** A native date input, uncontrolled: Next applies a URL change in a transition, so a controlled date input
  *  would snap back mid-typing. A value changed elsewhere (Clear filters, a cleaned URL) is copied in, never
  *  under the cursor. */
-function DateFilter({ label, value, min, max, describedBy, onChange }: {
+function DateFilter({ label, value, min, max, onChange }: {
   label: string;
   value: string | null;
   min?: string;
   max?: string;
-  describedBy: string;
   onChange: (value: string | null) => void;
 }) {
   const id = useId();
@@ -62,7 +62,6 @@ function DateFilter({ label, value, min, max, describedBy, onChange }: {
         defaultValue={value ?? ""}
         min={min}
         max={max}
-        aria-describedby={describedBy}
         className={control}
         onChange={(e) => onChange(e.target.value || null)}
       />
@@ -75,7 +74,7 @@ export function ImportFilters({ orgId, filters, onChange, onClear, statusRef }: 
   orgId: string;
   filters: HistoryFilters;
   onChange: (next: Partial<HistoryFilters>) => void;
-  /** Clears all four and focuses the Status trigger (`statusRef`). */
+  /** Clears every filter and focuses the Status trigger (`statusRef`). */
   onClear: () => void;
   statusRef: React.RefObject<HTMLButtonElement | null>;
 }) {
@@ -93,11 +92,13 @@ export function ImportFilters({ orgId, filters, onChange, onClear, statusRef }: 
           <Label id={`${id}-status-label`} htmlFor={`${id}-status`}>
             Status
           </Label>
+          {/* My drafts lists DRAFT and VALIDATED only, so the status filter is off while it's on. On the trigger, not
+              the root: the root syncs its store after render, so Clear filters couldn't focus the trigger yet. */}
           <Select multiple value={filters.status} onValueChange={(v: HistoryStatus[]) => onChange({ status: HISTORY_STATUSES.filter((s) => v.includes(s)) })}>
             {/* Named "Status, 2 statuses": the label, then the trigger's own text. */}
-            <SelectTrigger ref={statusRef} id={`${id}-status`} aria-labelledby={`${id}-status-label ${id}-status`} className={trigger}>
+            <SelectTrigger ref={statusRef} disabled={filters.mine} id={`${id}-status`} aria-labelledby={`${id}-status-label ${id}-status`} className={trigger}>
               <SelectValue>
-                {(v: HistoryStatus[]) => (v.length === 0 ? "All statuses" : v.length === 1 ? importStatuses[v[0]].label : `${v.length} statuses`)}
+                {(v: HistoryStatus[]) => (filters.mine ? "Drafts" : v.length === 0 ? "All statuses" : v.length === 1 ? importStatuses[v[0]].label : `${v.length} statuses`)}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -133,17 +134,19 @@ export function ImportFilters({ orgId, filters, onChange, onClear, statusRef }: 
             </p>
           )}
         </div>
-        <DateFilter label="From" value={filters.from} max={filters.to ?? undefined} describedBy={`${id}-utc`} onChange={(from) => onChange({ from })} />
-        <DateFilter label="To" value={filters.to} min={filters.from ?? undefined} describedBy={`${id}-utc`} onChange={(to) => onChange({ to })} />
+        <DateFilter label="From" value={filters.from} max={filters.to ?? undefined} onChange={(from) => onChange({ from })} />
+        <DateFilter label="To" value={filters.to} min={filters.from ?? undefined} onChange={(to) => onChange({ to })} />
+        {/* A 44 px tall label row below md, so the whole row is the touch target (the field editor's pattern). */}
+        <label className="flex h-11 items-center gap-2 text-sm md:h-8">
+          <Checkbox checked={filters.mine} onCheckedChange={(checked) => onChange({ mine: checked === true, status: [] })} />
+          My drafts
+        </label>
         {hasFilters(filters) && (
           <Button variant="ghost" className="col-span-2 h-11 md:h-8" onClick={onClear}>
             Clear filters
           </Button>
         )}
       </div>
-      <p id={`${id}-utc`} className="text-sm text-muted-foreground">
-        Dates are UTC days.
-      </p>
     </div>
   );
 }
@@ -183,7 +186,7 @@ export function ImportsTable({ orgId, caption, items, busy, dim }: {
               <TableRow key={i.id} className="*:py-3 md:*:py-2">
                 <TableCell>
                   <Link
-                    href={`/orgs/${orgId}/imports/${i.id}`}
+                    href={importHref(orgId, i)}
                     title={i.fileName}
                     className="block max-w-64 min-w-32 truncate rounded-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
                   >

@@ -13,6 +13,8 @@ const DELETE_BLOCKING: ImportStatus[] = ["VALIDATING", "PENDING", "PROCESSING"];
 const fieldSelect = { id: true, key: true, label: true, type: true, required: true, unique: true, position: true } as const;
 
 const notFound = () => new NotFoundException({ code: "NOT_FOUND", message: "Dataset not found" });
+const stale = () => new ConflictException({ code: "STALE_DATASET", message: "Someone else saved changes to this dataset" });
+const DRAFTS: ImportStatus[] = ["VALIDATING", "VALIDATED"];
 const nameTaken = (e: unknown) => {
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
     return new ConflictException({ code: "NAME_TAKEN", message: "A dataset with this name already exists" });
@@ -66,6 +68,7 @@ export class DatasetsService {
         id: true,
         name: true,
         description: true,
+        version: true,
         createdAt: true,
         updatedAt: true,
         recordCount: true,
@@ -74,27 +77,42 @@ export class DatasetsService {
     });
     if (!ds) throw notFound();
     // The imports holding the schema lock, so the UI can link to them (a VALIDATED draft never shows in history).
+    // A MEMBER sees other people's confirmed imports but only their own drafts, as in history (mine=1).
     // Served by the (orgId, datasetId) index; a dataset has few imports in these statuses.
-    const activeImports = await this.prisma.import.findMany({
-      where: { orgId: org.orgId, datasetId: id, status: { in: SCHEMA_LOCKING } },
-      select: { id: true, status: true, fileName: true, createdAt: true },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 5,
-    });
-    return { ...ds, locked: { hasRecords: ds.recordCount > 0, hasActiveImport: activeImports.length > 0, activeImports } };
+    const where = { orgId: org.orgId, datasetId: id, status: { in: SCHEMA_LOCKING } };
+    const visible: Prisma.ImportWhereInput =
+      org.role === "MEMBER" ? { ...where, OR: [{ status: { notIn: DRAFTS } }, { createdById: org.userId }] } : where;
+    const [activeImports, hasActiveImport] = await Promise.all([
+      this.prisma.import.findMany({
+        where: visible,
+        select: { id: true, status: true, fileName: true, createdAt: true },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 5,
+      }),
+      org.role === "MEMBER" ? this.hasImport(this.prisma, org.orgId, id, SCHEMA_LOCKING) : undefined,
+    ]);
+    return { ...ds, locked: { hasRecords: ds.recordCount > 0, hasActiveImport: hasActiveImport ?? activeImports.length > 0, activeImports } };
   }
 
-  async update(org: OrgContext, id: string, data: { name?: string; description?: string | null }) {
-    const { count } = await this.prisma.dataset.updateMany({ where: { id, orgId: org.orgId }, data }).catch((e) => {
-      throw nameTaken(e);
-    });
-    if (count === 0) throw notFound();
+  async update(org: OrgContext, id: string, version: number, data: { name?: string; description?: string | null }) {
+    const { count } = await this.prisma.dataset
+      .updateMany({ where: { id, orgId: org.orgId, version }, data: { ...data, version: { increment: 1 } } })
+      .catch((e) => {
+        throw nameTaken(e);
+      });
+    if (count === 0) {
+      const exists = await this.prisma.dataset.findFirst({ where: { id, orgId: org.orgId }, select: { id: true } });
+      throw exists ? stale() : notFound();
+    }
     return this.get(org, id);
   }
 
-  async replaceFields(org: OrgContext, id: string, next: FieldInput[]) {
+  async replaceFields(org: OrgContext, id: string, version: number, next: FieldInput[]) {
     await this.prisma.$transaction(async (tx) => {
       await this.lock(tx, org.orgId, id);
+      // Under the row lock, so a concurrent PATCH or PUT has either committed its bump or not started.
+      const { count } = await tx.dataset.updateMany({ where: { id, version }, data: { version: { increment: 1 }, updatedAt: new Date() } });
+      if (count === 0) throw stale();
       const current = await tx.datasetField.findMany({ where: { datasetId: id } });
       const known = new Set(current.map((f) => f.id));
       if (next.some((f) => f.id && !known.has(f.id))) {
@@ -116,7 +134,6 @@ export class DatasetsService {
       }
       const added = next.flatMap((f, position) => (f.id ? [] : [{ ...f, position, datasetId: id }]));
       if (added.length > 0) await tx.datasetField.createMany({ data: added });
-      await tx.dataset.update({ where: { id }, data: { updatedAt: new Date() } });
     });
     return this.get(org, id);
   }
@@ -130,7 +147,10 @@ export class DatasetsService {
       // Read before the cascade (fields, records, templates, imports) removes the rows that name the files.
       // An upload still in flight has an empty fileKey; it deletes its own object when its final update fails.
       const imports = await tx.import.findMany({ where: { orgId: org.orgId, datasetId: id, fileKey: { not: "" } }, select: { fileKey: true } });
-      await tx.dataset.delete({ where: { id } });
+      const { name } = await tx.dataset.delete({ where: { id }, select: { name: true } });
+      await tx.auditEvent.create({
+        data: { orgId: org.orgId, actorId: org.userId, action: "dataset.deleted", targetType: "dataset", targetId: id, meta: { name } },
+      });
       return imports.map((i) => i.fileKey);
     });
     // After commit, so a rollback never loses files. A failed delete leaves an orphan object: logged, not fatal.

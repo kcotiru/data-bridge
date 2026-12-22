@@ -24,7 +24,7 @@ import { useUnsavedChangesGuard } from "@/components/unsaved-changes-guard";
 import { useAfterRender } from "@/components/use-after-render";
 import { useAnnouncer } from "@/components/use-announcer";
 import { api, ApiError, apiPath, errorCopy, isApiError, NETWORK_COPY } from "@/lib/api";
-import { useOrg } from "@/lib/auth";
+import { type Me, useOrg } from "@/lib/auth";
 import type { Role } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { DatasetStep } from "./dataset-step";
@@ -351,6 +351,7 @@ export function ImportWizard({ orgId }: { orgId: string }) {
       id: res.id,
       datasetId: listed!,
       datasetName: name,
+      createdBy: { name: queryClient.getQueryData<Me>(["me"])?.user.name ?? "" },
       fileName: res.fileName,
       fileSize: res.fileSize,
       headers: res.headers,

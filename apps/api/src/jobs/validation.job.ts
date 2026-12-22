@@ -52,13 +52,15 @@ type Check = { rowErrors: RowError[]; base: Omit<RowError, "errorType" | "messag
  * Spec section 9 "Validation job": VALIDATING -> VALIDATED. Streams the file and holds one 1,000-row chunk
  * (its errors and pending unique checks) at a time. The only state that grows is the in-file duplicate Set:
  * at most one normalized value (<= 512 chars) per row per unique field.
- * Stops quietly if the import is deleted or no longer VALIDATING; on any failure goes back to DRAFT and rethrows.
+ * Stops quietly if the import is deleted, no longer VALIDATING, or re-validated since this job was queued (seq is
+ * not its importRunSeq; undefined for jobs queued before seq existed). On any failure goes back to DRAFT and rethrows.
  */
-export async function runValidation(importId: string, { prisma, storage }: JobDeps): Promise<void> {
+export async function runValidation(importId: string, { prisma, storage }: JobDeps, seq?: number): Promise<void> {
   const imp = await prisma.import.findUnique({
     where: { id: importId },
     select: {
       status: true,
+      importRunSeq: true,
       fileKey: true,
       headers: true,
       config: true,
@@ -67,6 +69,10 @@ export async function runValidation(importId: string, { prisma, storage }: JobDe
     },
   });
   if (!imp || imp.status !== "VALIDATING") return; // deleted draft, or a stale/repeated job
+  if (seq !== undefined && imp.importRunSeq !== seq) {
+    log.log(`Validate job for import ${importId} is from attempt ${seq}, the import is on ${imp.importRunSeq}: skipped`);
+    return;
+  }
 
   let body: Readable | undefined;
   try {

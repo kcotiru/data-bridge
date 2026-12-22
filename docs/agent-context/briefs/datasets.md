@@ -78,7 +78,7 @@ The form is dirty when its values differ from the starting point: the blank crea
 3. "Cancel" (create page) and "Discard changes" (Schema tab bar) open the same dialog. When the form isn't dirty, "Cancel" navigates straight away.
 4. Switching tabs on the detail page is not a navigation: the Schema panel uses `keepMounted`, so the draft survives a visit to Records or Templates without a prompt.
 
-`ponytail:` the org switcher (`router.push`), "Log out" and the browser Back button are not guarded: the App Router has no navigation-blocking API. Add a dirty flag in a context those two menu actions check, if losing an edit that way is reported.
+The org switcher and "Log out" ask through the same dialog (`guardAction`) and act once it's confirmed. The browser Back button is not guarded: the App Router has no navigation-blocking API, and its popstate listener restores the previous page as the event fires. Reload and closing the tab still get the browser's prompt.
 
 **Discard dialog:** `ConfirmDialog` (`components/confirm-dialog.tsx`), `variant="destructive"`. Title "Discard unsaved changes?" Description "Your changes to {datasetName} haven't been saved." (create page: "This dataset hasn't been created yet."). Buttons "Keep editing" (Cancel slot, focused first) and "Discard changes". Discarding is local and instant, so the dialog has no busy state.
 

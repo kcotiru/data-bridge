@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { use, useEffect, useRef } from "react";
 import { EmptyState } from "@/components/datasets/empty-state";
 import { type ImportListItem, ImportFilters, ImportsTable } from "@/components/imports/history";
-import { type HistoryFilters, MAX_PAGES, hasFilters, historySearch, parseHistoryFilters } from "@/components/imports/logic";
+import { type HistoryFilters, MAX_PAGES, hasFilters, historyApiSearch, historySearch, parseHistoryFilters } from "@/components/imports/logic";
 import { LoadError } from "@/components/members/parts";
 import { pageTitle } from "@/components/public-column";
 import { TablePagination } from "@/components/table-pagination";
@@ -37,7 +37,7 @@ export default function ImportsPage({ params }: PageProps<"/orgs/[orgId]/imports
 
   const imports = useQuery({
     queryKey: ["imports", orgId, filters],
-    queryFn: () => api<HistoryPage>(`${apiPath`/orgs/${orgId}/imports`}?${historySearch(filters)}`),
+    queryFn: () => api<HistoryPage>(`${apiPath`/orgs/${orgId}/imports`}?${historyApiSearch(filters)}`),
     placeholderData: keepPreviousData,
     // Every 10 s only while a row on screen is still running; never after an error.
     refetchInterval: (q) => (!q.state.error && q.state.data?.items.some((i) => ACTIVE.has(i.status)) ? 10_000 : false),
@@ -55,10 +55,19 @@ export default function ImportsPage({ params }: PageProps<"/orgs/[orgId]/imports
 
   const change = (next: Partial<HistoryFilters>) => writeFilters({ ...filters, ...next, page: 1 });
   const newHref = `/orgs/${orgId}/imports/new`;
+  // Focus once the cleared result has rendered: before that the Status trigger is still disabled under My drafts,
+  // and a result with no imports at all swaps the filters for the empty state (then its Show my drafts button).
+  const focusStatus = useRef(false);
+  const emptyActionRef = useRef<HTMLButtonElement>(null);
   const clear = () => {
-    change({ status: [], datasetId: null, from: null, to: null });
-    statusRef.current?.focus();
+    change({ status: [], mine: false, datasetId: null, from: null, to: null });
+    focusStatus.current = true;
   };
+  useEffect(() => {
+    if (filtered || !data || !focusStatus.current) return;
+    focusStatus.current = false;
+    (statusRef.current ?? emptyActionRef.current)?.focus();
+  }, [filtered, data]);
 
   let content: React.ReactNode;
   if (imports.isError && !shown) {
@@ -69,6 +78,10 @@ export default function ImportsPage({ params }: PageProps<"/orgs/[orgId]/imports
         <Link href={newHref} className={cn(buttonVariants({ variant: "outline" }), "h-11 md:h-8")}>
           New import
         </Link>
+        {/* The filters are hidden here, and a draft never counts as an import: the way back to one. */}
+        <Button ref={emptyActionRef} variant="ghost" className="h-11 md:h-8" onClick={() => change({ mine: true, status: [] })}>
+          Show my drafts
+        </Button>
       </EmptyState>
     );
   } else if (data?.total === 0) {

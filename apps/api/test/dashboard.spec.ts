@@ -75,6 +75,28 @@ describe("GET /api/orgs/:orgId/dashboard", () => {
     expect(res.body.recent).toEqual([]);
   });
 
+  it("tz groups by the caller's day: yesterday 20:00 UTC is today in Asia/Tokyo; a bad tz is 400", async () => {
+    const a = await owner();
+    const at = new Date(todayUtc() - 4 * 3_600_000); // yesterday 20:00 UTC, today 05:00 in Tokyo (UTC+9, no DST)
+    await seed(a, "COMPLETED", at);
+    const day = (tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(at);
+    const completedOn = (activity: { date: string; completed: number }[]) => activity.filter((d) => d.completed > 0).map((d) => d.date);
+
+    const utc = (await a.agent.get(`/api/orgs/${a.orgId}/dashboard`).expect(200)).body;
+    const tokyo = (await a.agent.get(`/api/orgs/${a.orgId}/dashboard?tz=Asia%2FTokyo`).expect(200)).body;
+    expect(day("UTC")).not.toBe(day("Asia/Tokyo"));
+    expect(completedOn(utc.activity)).toEqual([day("UTC")]);
+    expect(completedOn(tokyo.activity)).toEqual([day("Asia/Tokyo")]);
+    expect(tokyo.activity[29].date).toBe(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date()));
+    expect(tokyo.totals).toEqual(utc.totals);
+    await a.agent.get(`/api/orgs/${a.orgId}/dashboard?tz=Asia%2FKolkata`).expect(200);
+
+    for (const q of ["tz=Nowhere%2FCity", "tz=", "tz=%2B05%3A30", "extra=1"]) {
+      const res = await a.agent.get(`/api/orgs/${a.orgId}/dashboard?${q}`).expect(400);
+      expect(res.body.code, q).toBe("VALIDATION_FAILED");
+    }
+  });
+
   it("a MEMBER may read it; a non-member gets 404 and an anonymous caller 401", async () => {
     const a = await owner();
     await seed(a, "COMPLETED", daysAgo(0), 4);

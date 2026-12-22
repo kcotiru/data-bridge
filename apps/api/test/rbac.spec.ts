@@ -78,8 +78,8 @@ const MATRIX: Matrix[] = [
     row: "Create/edit/delete datasets and fields",
     steps: [
       step("POST dataset", (c) => c.api("post", `${c.org}/datasets`).send({ name: "New", fields: [fieldDef("a")] }), 201, 201, 403),
-      step("PATCH dataset", (c) => c.api("patch", `${c.org}/datasets/${c.bareDatasetId}`).send({ name: "Renamed" }), 200, 200, 403),
-      step("PUT fields", (c) => c.api("put", `${c.org}/datasets/${c.bareDatasetId}/fields`).send({ fields: [fieldDef("a"), fieldDef("b")] }), 200, 200, 403),
+      step("PATCH dataset", (c) => c.api("patch", `${c.org}/datasets/${c.bareDatasetId}`).send({ name: "Renamed", version: 0 }), 200, 200, 403),
+      step("PUT fields", (c) => c.api("put", `${c.org}/datasets/${c.bareDatasetId}/fields`).send({ fields: [fieldDef("a"), fieldDef("b")], version: 1 }), 200, 200, 403),
       step("DELETE dataset", (c) => c.api("delete", `${c.org}/datasets/${c.bareDatasetId}`), 204, 204, 403),
     ],
   },

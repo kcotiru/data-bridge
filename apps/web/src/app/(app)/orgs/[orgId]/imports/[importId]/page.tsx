@@ -7,6 +7,7 @@ import { useDataset } from "@/components/datasets/use-dataset";
 import { ErrorsSection } from "@/components/imports/errors-section";
 import { ImportActions } from "@/components/imports/import-actions";
 import { ImportProgress } from "@/components/imports/import-progress";
+import { durationLabel } from "@/components/imports/logic";
 import { type Import, POLLED, useImport } from "@/components/imports/use-import";
 import { formatDateTime, LoadError } from "@/components/members/parts";
 import { pageTitle, textLink } from "@/components/public-column";
@@ -16,7 +17,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isApiError } from "@/lib/api";
 import { useOrg } from "@/lib/auth";
-import { countOf, formatBytes, formatDuration } from "@/lib/field-types";
+import { countOf, formatBytes } from "@/lib/field-types";
 
 // Skeleton text bars sit in a 20 px line box, the height of the text-sm line they stand in for (no layout shift).
 const line = "my-0.5 h-4";
@@ -38,10 +39,7 @@ function timings(imp: Import): [string, string][] {
     ["Queued", at(imp.queuedAt, "Not yet")],
     ["Started", at(imp.startedAt, imp.status === "CANCELLED" ? "Didn't start" : "Not yet")],
     ["Finished", at(imp.finishedAt, "Not yet")],
-    [
-      "Duration",
-      !imp.startedAt ? "Not started" : imp.finishedAt ? formatDuration(Date.parse(imp.finishedAt) - Date.parse(imp.startedAt)) : "Still running",
-    ],
+    ["Duration", durationLabel(imp)],
   ];
 }
 
@@ -116,7 +114,7 @@ export default function ImportPage({ params }: PageProps<"/orgs/[orgId]/imports/
               <Link href={`/orgs/${orgId}/datasets/${imp.datasetId}`} className={textLink}>
                 {imp.datasetName}
               </Link>
-              . {countOf(imp.rowCount, "row")}, {formatBytes(imp.fileSize)}.
+              . {countOf(imp.rowCount, "row")}, {formatBytes(imp.fileSize)}. Started by {imp.createdBy.name}.
             </p>
           </>
         ) : (

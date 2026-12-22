@@ -5,6 +5,7 @@ import Link from "next/link";
 import { use } from "react";
 import { ActivityChart, RecentImports, StatTiles } from "@/components/dashboard/dashboard";
 import type { Dashboard } from "@/components/dashboard/logic";
+import { timeZone } from "@/components/imports/logic";
 import { LoadError } from "@/components/members/parts";
 import { pageTitle } from "@/components/public-column";
 import { buttonVariants } from "@/components/ui/button";
@@ -18,7 +19,7 @@ export default function DashboardPage({ params }: PageProps<"/orgs/[orgId]/dashb
   const org = useOrg(orgId, { refetchOnMount: false });
   const dashboard = useQuery({
     queryKey: ["dashboard", orgId],
-    queryFn: () => api<Dashboard>(apiPath`/orgs/${orgId}/dashboard`),
+    queryFn: () => api<Dashboard>(`${apiPath`/orgs/${orgId}/dashboard`}?tz=${encodeURIComponent(timeZone())}`),
     // Every 10 s only while an import is queued or processing; never after an error.
     refetchInterval: (q) => (!q.state.error && (q.state.data?.totals.inProgress ?? 0) > 0 ? 10_000 : false),
   });

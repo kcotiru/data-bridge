@@ -71,11 +71,16 @@ describe("validationErrors", () => {
   const copy = { name: (code: string) => (code === "too_big" ? "Too long." : "Enter your name.") };
   const failed = (details: unknown) => new ApiError(400, "VALIDATION_FAILED", "x", details);
 
+  const issue = (path: string, code = "x") => ({ path, message: "m", code });
+
   it("maps each issue's first path segment to the screen's copy", () => {
-    expect(validationErrors(failed([{ path: ["name"], code: "too_big" }]), copy)).toEqual([["name", "Too long."]]);
+    expect(validationErrors(failed({ issues: [issue("name", "too_big")] }), copy)).toEqual([["name", "Too long."]]);
   });
   it("is null when any path is unknown, so the screen falls back to its Alert", () => {
-    expect(validationErrors(failed([{ path: ["name"], code: "x" }, { path: ["role"], code: "x" }]), copy)).toBeNull();
+    expect(validationErrors(failed({ issues: [issue("name"), issue("role")] }), copy)).toBeNull();
+  });
+  it("is null for a reason-only 400", () => {
+    expect(validationErrors(failed({ reason: "INVALID_DATASET_ID" }), copy)).toBeNull();
   });
   it("is null for other errors", () => {
     expect(validationErrors(new ApiError(409, "EMAIL_TAKEN", "x"), copy)).toBeNull();

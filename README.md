@@ -43,6 +43,8 @@ Sample files in `samples/`:
 - `customers-messy.csv`: one row per error type. With the template applied you get every type except `TYPE_MISMATCH`, which comes from the mapping, not the data: set the Referrals transform to "string to boolean" and the `yes` row produces a boolean for a NUMBER field. `UNIQUE_VIOLATION` needs the clean file imported first.
 - `node samples/generate-large.mjs` writes `customers-100k.csv` (gitignored) for load testing.
 
+Dates (the PARSE_DATE transform) are accepted from 0100-01-01 to 9999-12-31 with four-digit years; years 0000 to 0099 are rejected as `INVALID_DATE`.
+
 ## Architecture
 
 ```mermaid

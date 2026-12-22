@@ -2,7 +2,7 @@ import { createParamDecorator, ExecutionContext, SetMetadata } from "@nestjs/com
 import type { AuthedRequest } from "../auth/decorators";
 import type { Role } from "../generated/prisma/client";
 
-export type OrgContext = { orgId: string; role: Role };
+export type OrgContext = { orgId: string; role: Role; userId: string };
 export type OrgRequest = AuthedRequest & { org: OrgContext };
 
 export const ROLES = "roles";

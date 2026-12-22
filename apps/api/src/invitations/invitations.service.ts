@@ -55,7 +55,7 @@ export class InvitationsService {
       if (await tx.invitation.findFirst({ where: { orgId: org.orgId, email, status: "PENDING" }, select: { id: true } })) {
         throw new ConflictException({ code: "INVITE_EXISTS", message: "A pending invitation already exists for this email" });
       }
-      return tx.invitation.create({
+      const created = await tx.invitation.create({
         data: {
           orgId: org.orgId,
           email,
@@ -66,6 +66,10 @@ export class InvitationsService {
         },
         select: inviteSelect,
       });
+      await tx.auditEvent.create({
+        data: { orgId: org.orgId, actorId, action: "invitation.created", targetType: "invitation", targetId: created.id, meta: { email, role } },
+      });
+      return created;
     });
     return { invitation, url: `/invite/${token}` };
   }
@@ -83,11 +87,16 @@ export class InvitationsService {
   // Mirrors create: an ADMIN cannot revoke an OWNER invitation.
   async revoke(org: OrgContext, id: string) {
     const where = { id, orgId: org.orgId, status: "PENDING" } as const;
-    const i = await this.prisma.invitation.findFirst({ where, select: { role: true } });
+    const i = await this.prisma.invitation.findFirst({ where, select: { role: true, email: true } });
     if (!i) throw notFound();
     if (!canGrant(org.role, i.role)) throw forbidden();
-    const { count } = await this.prisma.invitation.updateMany({ where, data: { status: "REVOKED" } });
-    if (count !== 1) throw notFound();
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.invitation.updateMany({ where, data: { status: "REVOKED" } });
+      if (count !== 1) throw notFound();
+      await tx.auditEvent.create({
+        data: { orgId: org.orgId, actorId: org.userId, action: "invitation.revoked", targetType: "invitation", targetId: id, meta: { email: i.email, role: i.role } },
+      });
+    });
   }
 
   // A used, revoked or expired invite reveals only its status.

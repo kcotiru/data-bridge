@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { guardAction } from "@/components/unsaved-changes-guard";
 import type { Me } from "@/lib/auth";
 import { roles } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -45,7 +46,7 @@ export function OrgSwitcher({ me, orgId }: { me: Me | undefined; orgId: string |
               <DropdownMenuItem
                 key={m.orgId}
                 aria-current={current ? "true" : undefined}
-                onClick={() => !current && router.push(`/orgs/${m.orgId}/dashboard`)}
+                onClick={() => !current && guardAction(() => router.push(`/orgs/${m.orgId}/dashboard`))}
               >
                 <Check className={cn(!current && "invisible")} aria-hidden="true" />
                 <span className="truncate" title={m.orgName}>

@@ -9,7 +9,7 @@ datasource db {
 
 // ponytail: foreign keys whose parent is never deleted in the MVP (User, Organization)
 // are not indexed on their own: Session.userId, User.lastOrgId, Invitation.orgId and
-// every *ById column. Add those indexes if user or org deletion ships, or a query starts
+// every *ById column, AuditEvent.actorId included. Add those indexes if user or org deletion ships, or a query starts
 // filtering on them.
 //
 // Record, MappingTemplate and Import reference Dataset by (orgId, datasetId), so their
@@ -85,6 +85,7 @@ model User {
   invitationsAccepted Invitation[]      @relation("AcceptedBy")
   mappingTemplates    MappingTemplate[]
   imports             Import[]
+  auditEvents         AuditEvent[]
 }
 
 model Session {
@@ -106,6 +107,7 @@ model Organization {
   memberships Membership[]
   invitations Invitation[]
   datasets    Dataset[]
+  auditEvents AuditEvent[]
 }
 
 model Membership {
@@ -147,6 +149,8 @@ model Dataset {
   description String?
   // Maintained by the import job: incremented inside each batch transaction (Task 11).
   recordCount Int      @default(0)
+  // Optimistic concurrency: every dataset or fields write matches on it and increments it.
+  version     Int      @default(0)
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
 
@@ -224,8 +228,8 @@ model MappingTemplate {
   dataset   Dataset @relation(fields: [orgId, datasetId], references: [orgId, id], onDelete: Cascade)
   createdBy User    @relation(fields: [createdById], references: [id])
 
-  @@index([orgId, datasetId]) // templates listed per dataset; leading index for the FK
   @@unique([datasetId, name]) // template names are unique per dataset (create maps P2002 to 409 NAME_TAKEN)
+  @@index([orgId, datasetId]) // templates listed per dataset; leading index for the FK
 }
 
 model Import {
@@ -281,4 +285,23 @@ model ImportRowError {
   import Import @relation(fields: [importId], references: [id], onDelete: Cascade)
 
   @@index([importId, rowNumber])
+}
+
+// Append-only; written in the same transaction as the change it records. targetId has no FK
+// because the target is often the row being deleted.
+model AuditEvent {
+  id         String   @id @default(uuid(7))
+  orgId      String
+  actorId    String
+  action     String
+  targetType String
+  targetId   String
+  meta       Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  org   Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  // Restrict, like the other *ById FKs: users cannot be deleted today, and an audit row must keep its actor.
+  actor User         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, createdAt(sort: Desc)]) // per-org newest-first reads; also serves the orgId FK cascade
 }

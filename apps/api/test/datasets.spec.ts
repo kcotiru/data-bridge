@@ -42,13 +42,13 @@ describe("datasets", () => {
       { id: ds.id, name: "Customers", description: null, fieldCount: 2, recordCount: 0, updatedAt: expect.any(String) },
     ]);
 
-    const patched = await agent.patch(url).send({ name: "Clients", description: "B2B" }).expect(200);
+    const patched = await agent.patch(url).send({ name: "Clients", description: "B2B", version: 0 }).expect(200);
     expect(patched.body).toMatchObject({ name: "Clients", description: "B2B" });
 
     const [email, age] = ds.fields;
     const put = await agent
       .put(`${url}/fields`)
-      .send({ fields: [{ ...pick(age), type: "STRING" }, { key: "city", label: "City", type: "STRING", required: true, unique: false }] })
+      .send({ fields: [{ ...pick(age), type: "STRING" }, { key: "city", label: "City", type: "STRING", required: true, unique: false }], version: 1 })
       .expect(200);
     expect(put.body.fields.map((f: { id: string; key: string; type: string }) => [f.key, f.type])).toEqual([["age", "STRING"], ["city", "STRING"]]);
     expect(put.body.fields[0].id).toBe(age.id);
@@ -63,7 +63,7 @@ describe("datasets", () => {
     const [email, age] = ds.fields;
     const res = await agent
       .put(`${url}/fields`)
-      .send({ fields: [{ ...pick(email), key: "age" }, { ...pick(age), key: "email" }] })
+      .send({ fields: [{ ...pick(email), key: "age" }, { ...pick(age), key: "email" }], version: 0 })
       .expect(200);
     expect(res.body.fields.map((f: { id: string; key: string }) => [f.id, f.key])).toEqual([[email.id, "age"], [age.id, "email"]]);
   });
@@ -92,7 +92,7 @@ describe("datasets", () => {
     await agent.post(base).send({ name: "D", fields: [] }).expect(400);
     await agent.post(base).send({ name: "D", fields: [{ ...fields[0], key: "Email" }] }).expect(400);
     await agent.post(base).send({ name: "D", fields, extra: 1 }).expect(400);
-    const stale = await agent.put(`${url}/fields`).send({ fields: [{ ...fields[0], id: randomUUID() }] }).expect(400);
+    const stale = await agent.put(`${url}/fields`).send({ fields: [{ ...fields[0], id: randomUUID() }], version: 0 }).expect(400);
     expect(stale.body).toMatchObject({ code: "VALIDATION_FAILED", details: { reason: "UNKNOWN_FIELD_ID" } });
   });
 
@@ -100,7 +100,7 @@ describe("datasets", () => {
     const { agent, base, url } = await withDataset();
     expect((await agent.post(base).send({ name: "Customers", fields }).expect(409)).body.code).toBe("NAME_TAKEN");
     await agent.post(base).send({ name: "Other", fields }).expect(201);
-    expect((await agent.patch(url).send({ name: "Other" }).expect(409)).body.code).toBe("NAME_TAKEN");
+    expect((await agent.patch(url).send({ name: "Other", version: 0 }).expect(409)).body.code).toBe("NAME_TAKEN");
   });
 
   it("type change while an import is VALIDATED is 409 SCHEMA_LOCKED; relabel still works", async () => {
@@ -115,11 +115,11 @@ describe("datasets", () => {
     });
     const res = await agent
       .put(`${url}/fields`)
-      .send({ fields: [pick(email), { ...pick(age), type: "STRING" }] })
+      .send({ fields: [pick(email), { ...pick(age), type: "STRING" }], version: 0 })
       .expect(409);
     expect(res.body).toMatchObject({ code: "SCHEMA_LOCKED", message: expect.stringMatching(/import/), details: { reason: "IMPORT_IN_PROGRESS" } });
 
-    await agent.put(`${url}/fields`).send({ fields: [pick(age), { ...pick(email), label: "Mail" }] }).expect(200);
+    await agent.put(`${url}/fields`).send({ fields: [pick(age), { ...pick(email), label: "Mail" }], version: 0 }).expect(200);
   });
 
   it("activeImports: only schema-locking imports of this dataset (org filter is defense in depth), newest first, at most 5", async () => {
@@ -148,15 +148,53 @@ describe("datasets", () => {
     expect(capped.map((i: { status: string }) => i.status)).toEqual(["PENDING", "PENDING", "PENDING", "PENDING", "FAILED"]);
   });
 
+  it("PATCH and fields PUT need the loaded version: a fresh one bumps it, a stale one is 409 STALE_DATASET", async () => {
+    const { agent, url, ds } = await withDataset();
+    expect(ds.version).toBe(0);
+    const patched = await agent.patch(url).send({ name: "Clients", version: 0 }).expect(200);
+    expect(patched.body.version).toBe(1);
+    const stalePatch = await agent.patch(url).send({ name: "Stale", version: 0 }).expect(409);
+    expect(stalePatch.body.code).toBe("STALE_DATASET");
+
+    const next = { fields: ds.fields.map(pick).map((f: ReturnType<typeof pick>) => ({ ...f, label: `${f.label}!` })) };
+    const put = await agent.put(`${url}/fields`).send({ ...next, version: 1 }).expect(200);
+    expect(put.body.version).toBe(2);
+    const stalePut = await agent.put(`${url}/fields`).send({ ...next, version: 1 }).expect(409);
+    expect(stalePut.body.code).toBe("STALE_DATASET");
+
+    const now = (await agent.get(url).expect(200)).body;
+    expect(now).toMatchObject({ name: "Clients", version: 2 });
+    expect(now.fields[0].label).toBe("Email!");
+    await agent.patch(url).send({ name: "NoVersion" }).expect(400);
+    await agent.put(`${url}/fields`).send(next).expect(400);
+  });
+
+  it("lock banner list: Owners see every locking import, a MEMBER sees only their own drafts plus confirmed ones", async () => {
+    const { agent, url, ds, orgId, user } = await withDataset();
+    const member = await registerUser(t.app);
+    await addMember(t.prisma, orgId, member.user.id, "MEMBER");
+    const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s));
+    const ownerDraft = await addImport(orgId, ds.id, user.id, "VALIDATED", at(1));
+    const memberDraft = await addImport(orgId, ds.id, member.user.id, "VALIDATED", at(2));
+    const pending = await addImport(orgId, ds.id, user.id, "PENDING", at(3));
+    const ids = (body: { locked: { activeImports: { id: string }[] } }) => body.locked.activeImports.map((i) => i.id);
+
+    const asMember = (await member.agent.get(url).expect(200)).body;
+    expect(ids(asMember)).toEqual([pending.id, memberDraft.id]);
+    expect(asMember.locked.hasActiveImport).toBe(true);
+    const asOwner = (await agent.get(url).expect(200)).body;
+    expect(ids(asOwner)).toEqual([pending.id, memberDraft.id, ownerDraft.id]);
+  });
+
   it("records lock reasons carry codes: delete and new required field", async () => {
     const { agent, url, ds, orgId } = await withDataset();
     await t.prisma.record.create({ data: { orgId, datasetId: ds.id, importId: randomUUID(), rowNumber: 1, data: {} } });
     const [email, age] = ds.fields;
-    const del = await agent.put(`${url}/fields`).send({ fields: [pick(email)] }).expect(409);
+    const del = await agent.put(`${url}/fields`).send({ fields: [pick(email)], version: 0 }).expect(409);
     expect(del.body).toMatchObject({ code: "SCHEMA_LOCKED", details: { reason: "RECORDS_FIELD_DELETE" } });
     const add = await agent
       .put(`${url}/fields`)
-      .send({ fields: [pick(email), pick(age), { key: "city", label: "City", type: "STRING", required: true, unique: false }] })
+      .send({ fields: [pick(email), pick(age), { key: "city", label: "City", type: "STRING", required: true, unique: false }], version: 0 })
       .expect(409);
     expect(add.body.details).toEqual({ reason: "RECORDS_NEW_FIELD_RULES" });
   });
@@ -213,8 +251,8 @@ describe("datasets", () => {
     const other = await registerUser(t.app);
     const foreign = url.replace(/orgs\/[^/]+/, `orgs/${other.orgId}`);
     await other.agent.get(foreign).expect(404);
-    await other.agent.patch(foreign).send({ name: "Mine" }).expect(404);
-    await other.agent.put(`${foreign}/fields`).send({ fields }).expect(404);
+    await other.agent.patch(foreign).send({ name: "Mine", version: 0 }).expect(404);
+    await other.agent.put(`${foreign}/fields`).send({ fields, version: 0 }).expect(404);
     await other.agent.get(`${foreign}/records`).expect(404);
     await other.agent.delete(foreign).expect(404);
   });

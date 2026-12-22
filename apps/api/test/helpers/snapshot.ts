@@ -19,6 +19,7 @@ export async function contentHashes(prisma: PrismaService): Promise<Record<strin
 // Same hash, limited to the rows that belong to one org (every org-owned table).
 const SCOPED: Record<string, string> = {
   Organization: `"Organization" x WHERE x.id = $1`,
+  AuditEvent: `"AuditEvent" x WHERE x."orgId" = $1`,
   Membership: `"Membership" x WHERE x."orgId" = $1`,
   Invitation: `"Invitation" x WHERE x."orgId" = $1`,
   Dataset: `"Dataset" x WHERE x."orgId" = $1`,

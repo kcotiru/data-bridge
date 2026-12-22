@@ -27,32 +27,29 @@ import { useAnnouncer } from "@/components/use-announcer";
 import { CardHeading, DetailsCard, FIELDS_ALERT_COPY, FormSkeleton, showFormError } from "./dataset-form";
 import { FieldEditor } from "./field-editor";
 import { SchemaTable } from "./schema-table";
+import { importHref } from "@/components/imports/logic";
 import {
-  type ActiveImport,
   changes,
   type Dataset,
   datasetFormSchema,
   type DatasetFormValues,
+  detailsBody,
   fieldsBody,
   firstErrorMessage,
   lockOf,
+  draftConflict,
   refreshDraft,
   schemaLockCopy,
+  STALE_COPY,
+  staleError,
   toFormValues,
 } from "./schema";
 import { datasetKey } from "./use-dataset";
 
 const UNKNOWN_FIELD_COPY = "Someone else changed these fields while you were editing. Discard your field changes to load the latest version.";
 
-function importHref(orgId: string, i: ActiveImport) {
-  // URL contract with the imports pages (brief section 0): drafts resume in the wizard, the rest open their detail page.
-  return i.status === "VALIDATING" || i.status === "VALIDATED"
-    ? `/orgs/${orgId}/imports/new?importId=${encodeURIComponent(i.id)}`
-    : `/orgs/${orgId}/imports/${encodeURIComponent(i.id)}`;
-}
-
 /** Not a live region: it's there on load, and a refetch updates it silently (role={undefined}, the FieldError precedent). */
-function LockBanner({ orgId, locked }: { orgId: string; locked: Dataset["locked"] }) {
+function LockBanner({ orgId, locked, manager = true }: { orgId: string; locked: Dataset["locked"]; manager?: boolean }) {
   const lock = lockOf(locked);
   if (lock === "none") return null;
   const imports = locked.activeImports;
@@ -61,12 +58,24 @@ function LockBanner({ orgId, locked }: { orgId: string; locked: Dataset["locked"
       <LockIcon aria-hidden="true" />
       {lock === "import" ? (
         <>
-          <AlertTitle>Only field labels and field order can change right now</AlertTitle>
-          <AlertDescription>
-            These imports were checked against the current fields, so fields can&apos;t be added, removed or changed until
-            they&apos;re done. To unlock, finish or discard each draft, let queued and running imports end, and cancel or
-            successfully retry a failed one.
-          </AlertDescription>
+          {manager ? (
+            <>
+              <AlertTitle>Only field labels and field order can change right now</AlertTitle>
+              <AlertDescription>
+                These imports were checked against the current fields, so fields can&apos;t be added, removed or changed until
+                they&apos;re done. To unlock, finish or discard each draft, let queued and running imports end, and cancel or
+                successfully retry a failed one.
+              </AlertDescription>
+            </>
+          ) : (
+            <>
+              <AlertTitle>Imports are using these fields</AlertTitle>
+              <AlertDescription>
+                Admins can&apos;t change this dataset&apos;s fields until these imports are done. Finish or discard your drafts
+                below when you&apos;re ready.
+              </AlertDescription>
+            </>
+          )}
           {imports.length > 0 && (
             <ul className="col-start-2 mt-2 flex min-w-0 flex-col gap-2 md:gap-1">
               {imports.map((i) => (
@@ -101,7 +110,8 @@ function LockBanner({ orgId, locked }: { orgId: string; locked: Dataset["locked"
   );
 }
 
-type SaveError = { message: string; discard?: "fields" | "refetch" };
+/** `reload`: a 409 STALE_DATASET; Reload refetches and the refetch effect below merges the draft (refreshDraft). */
+type SaveError = { message: string; discard?: "fields" | "refetch"; reload?: true };
 
 function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: string; dataset: Dataset }) {
   const queryClient = useQueryClient();
@@ -121,6 +131,8 @@ function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: strin
   const discardRef = useRef<HTMLButtonElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
   const [saveError, setSaveError] = useState<SaveError | null>(null);
+  /** The dataset a Reload fetched: the user asked for it, so merging it isn't news. */
+  const reloaded = useRef<Dataset | null>(null);
   const lock = lockOf(dataset.locked);
 
   // A background refetch moves the baseline. A clean draft follows it; a dirty one keeps only the
@@ -132,6 +144,8 @@ function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: strin
     const current = form.getValues();
     if (!changes(current, saved).dirty) return form.reset(next);
     const merged = refreshDraft(current, saved, next);
+    // Someone else changed a part the user also edited: keep the draft, but say so (Reload or save over it).
+    if (reloaded.current !== dataset && draftConflict(current, saved, next)) setSaveError({ message: STALE_COPY, reload: true });
     // Only the parts that change: re-setting an edited field list would remount its rows mid-typing.
     // Before the reset: reset() forgets the field array's name until it re-renders, so a later
     // setValue("fields") wouldn't reach useFieldArray.
@@ -168,15 +182,18 @@ function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: strin
     }
   };
 
-  const discardFields = async (refetch: boolean) => {
+  const refetch = () =>
+    queryClient.fetchQuery({
+      queryKey: datasetKey(orgId, dataset.id),
+      queryFn: () => api<Dataset>(apiPath`/orgs/${orgId}/datasets/${dataset.id}`),
+      staleTime: 0,
+    });
+
+  const discardFields = async (fetch: boolean) => {
     let ds = dataset;
-    if (refetch) {
+    if (fetch) {
       try {
-        ds = await queryClient.fetchQuery({
-          queryKey: datasetKey(orgId, dataset.id),
-          queryFn: () => api<Dataset>(apiPath`/orgs/${orgId}/datasets/${dataset.id}`),
-          staleTime: 0,
-        });
+        ds = await refetch();
       } catch (err) {
         setSaveError({ message: errorCopy(err), discard: "refetch" });
         return;
@@ -189,6 +206,20 @@ function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: strin
     setSaveError(null);
     afterRender(() => form.setFocus("fields.0.label"));
     editor.announce("Field changes discarded.");
+  };
+
+  // The new dataset reaches the refetch effect, which keeps the edited parts (refreshDraft) and moves the
+  // baseline, so the next save sends the new version.
+  const reload = async () => {
+    try {
+      reloaded.current = await refetch();
+    } catch (err) {
+      setSaveError({ message: errorCopy(err), reload: true });
+      return;
+    }
+    setSaveError(null);
+    afterRender(() => form.setFocus("name"));
+    editor.announce("Latest version loaded. Your unsaved changes are kept.");
   };
 
   const onCommonError = (err: unknown, prefix: string) => {
@@ -215,10 +246,13 @@ function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: strin
       try {
         saved = await api<Dataset>(apiPath`/orgs/${orgId}/datasets/${dataset.id}/fields`, {
           method: "PUT",
-          body: JSON.stringify({ fields: fieldsBody(v.fields) }),
+          // The rendered dataset is the baseline's (the refetch effect keeps them in step).
+          body: JSON.stringify({ fields: fieldsBody(v.fields), version: dataset.version }),
         });
       } catch (err) {
-        if (isApiError(err, 409, "SCHEMA_LOCKED")) {
+        const stale = staleError(err);
+        if (stale) setSaveError(stale);
+        else if (isApiError(err, 409, "SCHEMA_LOCKED")) {
           void queryClient.invalidateQueries({ queryKey: datasetKey(orgId, dataset.id) });
           setSaveError({ message: schemaLockCopy((err as ApiError).details), discard: "fields" });
         } else if (isApiError(err, 400, "VALIDATION_FAILED") && ((err as ApiError).details as { reason?: string } | undefined)?.reason === "UNKNOWN_FIELD_ID") {
@@ -233,17 +267,18 @@ function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: strin
       }
     }
     if (todo.details) {
-      const body: { name?: string; description?: string | null } = {};
-      if (raw.name !== base.name) body.name = v.name;
-      if (raw.description !== base.description) body.description = v.description || null;
+      // After a fields PUT, the version it returned.
+      const body = detailsBody(raw, v, base, (saved ?? dataset).version);
       try {
         saved = await api<Dataset>(apiPath`/orgs/${orgId}/datasets/${dataset.id}`, { method: "PATCH", body: JSON.stringify(body) });
       } catch (err) {
         const partial = saved !== null;
         if (saved) commit(saved, true);
         const prefix = partial ? "The fields were saved. " : "";
-        const shown = showFormError(form, invalidStatus.announce, err, orgName);
-        if (shown === "alert") setSaveError({ message: prefix + FIELDS_ALERT_COPY });
+        const stale = staleError(err, prefix);
+        const shown = stale ? null : showFormError(form, invalidStatus.announce, err, orgName);
+        if (stale) setSaveError(stale);
+        else if (shown === "alert") setSaveError({ message: prefix + FIELDS_ALERT_COPY });
         else if (!shown) onCommonError(err, prefix);
         else if (partial && isApiError(err, 409, "NAME_TAKEN")) {
           setSaveError({ message: "The fields were saved. The name wasn't: another dataset already uses it." });
@@ -274,6 +309,13 @@ function SchemaForm({ orgId, orgName, dataset }: { orgId: string; orgName: strin
             <div className="mt-2">
               <Button type="button" variant="outline" className="h-11 md:h-8" onClick={() => void discardFields(saveError.discard === "refetch")}>
                 Discard field changes
+              </Button>
+            </div>
+          )}
+          {saveError.reload && (
+            <div className="mt-2">
+              <Button type="button" variant="outline" className="h-11 md:h-8" onClick={() => void reload()}>
+                Reload
               </Button>
             </div>
           )}
@@ -388,7 +430,15 @@ export function SchemaTab({ orgId, orgName, manager, dataset }: {
   manager: boolean;
   dataset: Dataset | undefined;
 }) {
-  if (!manager) return <SchemaTable dataset={dataset} />;
+  if (!manager) {
+    // A Member's list holds their own drafts (plus confirmed imports), so they can get back to one.
+    return (
+      <div className="flex flex-col gap-6">
+        {dataset && dataset.locked.activeImports.length > 0 && <LockBanner orgId={orgId} locked={dataset.locked} manager={false} />}
+        <SchemaTable dataset={dataset} />
+      </div>
+    );
+  }
   if (!dataset) return <FormSkeleton rows={3} bar={false} />;
   return (
     <div className="flex flex-col gap-6">

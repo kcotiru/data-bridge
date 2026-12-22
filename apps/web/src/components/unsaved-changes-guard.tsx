@@ -7,10 +7,20 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 /**
  * Brief section 0, unsaved changes. While dirty: the browser's own prompt on reload or close, and a
  * capture-phase click listener that stops every same-origin link (sidebar, breadcrumb, Profile, the lock
- * banner) and asks first. `request(href)` opens the same dialog for Cancel; `request()` for Discard changes.
- * ponytail: the org switcher and Log out (router.push) and browser Back aren't guarded: the App Router has
- * no navigation-blocking API. Add a dirty flag in a context those menu actions check if that loses edits.
+ * banner) and asks first. `request(href)` opens the same dialog for Cancel; `request()` for Discard changes;
+ * `guardAction` for the menu actions that aren't links (org switcher, Log out).
+ * Browser Back isn't guarded: Next 16.5's App Router has no navigation-blocking API, and its own popstate
+ * listener restores the previous page as the (uncancelable) event fires. Reload and close still prompt.
  */
+// ponytail: one module-level slot, since a page mounts one guarded form at a time; a context if two ever coexist.
+let ask: ((action: () => void) => void) | null = null;
+
+/** Runs `action` now, or once the user confirms discarding the open form's unsaved changes. */
+export function guardAction(action: () => void) {
+  if (ask) ask(action);
+  else action();
+}
+
 export function useUnsavedChangesGuard(
   dirty: boolean,
   { description, onDiscard, discardFocus }: {
@@ -22,7 +32,7 @@ export function useUnsavedChangesGuard(
 ) {
   const router = useRouter();
   // `href` outlives `open`, so the closing dialog still knows who asked.
-  const [pending, setPending] = useState<{ open: boolean; href: string | null }>({ open: false, href: null });
+  const [pending, setPending] = useState<{ open: boolean; href: string | null; action?: () => void }>({ open: false, href: null });
 
   useEffect(() => {
     if (!dirty) return;
@@ -41,7 +51,10 @@ export function useUnsavedChangesGuard(
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     document.addEventListener("click", onClick, true);
+    const mine = (action: () => void) => setPending({ open: true, href: null, action });
+    ask = mine;
     return () => {
+      if (ask === mine) ask = null;
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onClick, true);
     };
@@ -55,11 +68,12 @@ export function useUnsavedChangesGuard(
       description={description}
       cancelLabel="Keep editing"
       confirmLabel="Discard changes"
-      finalFocus={pending.href === null ? discardFocus : undefined}
+      finalFocus={pending.href === null && !pending.action ? discardFocus : undefined}
       onConfirm={() => {
         setPending((p) => ({ ...p, open: false }));
         onDiscard();
         if (pending.href) router.push(pending.href);
+        else pending.action?.();
       }}
     />
   );

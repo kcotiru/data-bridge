@@ -28,7 +28,7 @@ export class OrgMemberGuard implements CanActivate {
     if (roles && !roles.includes(membership.role)) {
       throw new ForbiddenException({ code: "FORBIDDEN", message: "Your role does not allow this action" });
     }
-    req.org = { orgId, role: membership.role };
+    req.org = { orgId, role: membership.role, userId: req.user.id };
     return true;
   }
 }

@@ -63,17 +63,19 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
 }
 
 /**
- * Maps a 400 VALIDATION_FAILED to [field, message] pairs using the screen's own copy, keyed by the
- * zod issue code. Null when it isn't one, or when any path is unknown (the screen shows its Alert).
+ * Maps a 400 VALIDATION_FAILED's `details.issues` to [field, message] pairs using the screen's own copy,
+ * keyed by the zod issue code. Null when it isn't one, or when any path is unknown (the screen shows its Alert).
  */
 export function validationErrors<F extends string>(
   err: unknown,
   copy: Record<F, (code: string) => string>,
 ): [F, string][] | null {
-  if (!(err instanceof ApiError) || err.code !== "VALIDATION_FAILED" || !Array.isArray(err.details)) return null;
+  if (!isApiError(err, 400, "VALIDATION_FAILED")) return null;
+  const issues = ((err as ApiError).details as { issues?: unknown } | null | undefined)?.issues;
+  if (!Array.isArray(issues)) return null;
   const out: [F, string][] = [];
-  for (const issue of err.details as { path?: unknown[]; code?: string }[]) {
-    const field = issue.path?.[0];
+  for (const issue of issues as { path?: string; code?: string }[]) {
+    const field = issue.path?.split(".")[0];
     if (typeof field !== "string" || !Object.hasOwn(copy, field)) return null;
     out.push([field as F, copy[field as F](issue.code ?? "")]);
   }

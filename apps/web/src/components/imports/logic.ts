@@ -1,11 +1,13 @@
-import { clampPage } from "../../lib/pagination"; // relative: vitest has no "@/" alias
+import { formatDuration } from "../../lib/field-types"; // relative: vitest has no "@/" alias
+import { clampPage } from "../../lib/pagination";
 import type { ImportStatus } from "./import-status-badge";
 import type { Import } from "./use-import";
 
 /** The statuses history shows, in design-system section 7 order (apps/api imports.service.ts HISTORY_STATUSES). */
 export const HISTORY_STATUSES = ["PENDING", "PROCESSING", "COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELLED"] as const satisfies readonly ImportStatus[];
 export type HistoryStatus = (typeof HISTORY_STATUSES)[number];
-export type HistoryFilters = { status: HistoryStatus[]; datasetId: string | null; from: string | null; to: string | null; page: number };
+/** `mine`: My drafts, the caller's own DRAFT and VALIDATED imports (`mine=1`), which replaces the status filter. */
+export type HistoryFilters = { status: HistoryStatus[]; mine: boolean; datasetId: string | null; from: string | null; to: string | null; page: number };
 /** The API's page cap (`historyQuery`). */
 export const MAX_PAGES = 10_000;
 
@@ -30,8 +32,10 @@ export function parseHistoryFilters(p: URLSearchParams): HistoryFilters {
   const to = p.get("to");
   const f = isDay(from) ? from : null;
   const t = isDay(to) && !(f && f > to) ? to : null;
+  const mine = p.get("mine") === "1";
   return {
-    status: HISTORY_STATUSES.filter((s) => wanted.has(s)),
+    status: mine ? [] : HISTORY_STATUSES.filter((s) => wanted.has(s)),
+    mine,
     datasetId: datasetId && UUID.test(datasetId) ? datasetId : null,
     from: f,
     to: t,
@@ -43,6 +47,7 @@ export function parseHistoryFilters(p: URLSearchParams): HistoryFilters {
 export function historySearch(f: HistoryFilters): URLSearchParams {
   const p = new URLSearchParams();
   for (const s of f.status) p.append("status", s);
+  if (f.mine) p.set("mine", "1");
   if (f.datasetId) p.set("datasetId", f.datasetId);
   if (f.from) p.set("from", f.from);
   if (f.to) p.set("to", f.to);
@@ -50,7 +55,32 @@ export function historySearch(f: HistoryFilters): URLSearchParams {
   return p;
 }
 
-export const hasFilters = (f: HistoryFilters) => f.status.length > 0 || !!f.datasetId || !!f.from || !!f.to;
+export const hasFilters = (f: HistoryFilters) => f.status.length > 0 || f.mine || !!f.datasetId || !!f.from || !!f.to;
+
+/** The browser's IANA zone: history day filters and dashboard days are counted in it. */
+export const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** The `GET /imports` query: the URL's, the draft statuses for My drafts, and the zone the From/To days are in. */
+export function historyApiSearch(f: HistoryFilters, tz = timeZone()): URLSearchParams {
+  const p = historySearch(f);
+  if (f.mine) for (const s of ["DRAFT", "VALIDATED"]) p.append("status", s);
+  p.set("tz", tz);
+  return p;
+}
+
+const DRAFT_STAGE = new Set<ImportStatus>(["DRAFT", "VALIDATING", "VALIDATED"]);
+/** URL contract with the imports pages (brief section 0): drafts resume in the wizard, the rest open their detail page. */
+export const importHref = (orgId: string, i: { id: string; status: ImportStatus }) =>
+  DRAFT_STAGE.has(i.status)
+    ? `/orgs/${orgId}/imports/new?importId=${encodeURIComponent(i.id)}`
+    : `/orgs/${orgId}/imports/${encodeURIComponent(i.id)}`;
+
+/** The Timings card's Duration (brief section 3). PENDING with a start time: a failed run was retried and waits in the queue. */
+export function durationLabel(imp: Pick<Import, "status" | "startedAt" | "finishedAt">): string {
+  if (!imp.startedAt) return "Not started";
+  if (imp.finishedAt) return formatDuration(Date.parse(imp.finishedAt) - Date.parse(imp.startedAt));
+  return imp.status === "PENDING" ? "Queued for retry" : "Still running";
+}
 
 /** Brief section 0 status matrix: the detail card's actions. Download needs rows with errors in either phase. */
 export function importActions(imp: Pick<Import, "status" | "cancelRequestedAt" | "invalidRows" | "failedCount">) {

@@ -1,8 +1,14 @@
 import { z } from "zod";
 import type { FieldDef, ImportConfig } from "../pipeline/types";
 
+const NUL = String.fromCharCode(0);
+// With the u flag \p{Cs} matches only unpaired surrogates: the same test as String#isWellFormed (ES2024, not in our TS lib).
+const LONE_SURROGATE = /\p{Cs}/u;
+/** Postgres rejects NUL in text and lone surrogates in JSONB (a 500), so user text is checked at the boundary. */
+export const wellFormed = (s: string) => !s.includes(NUL) && !LONE_SURROGATE.test(s);
+
 // Bounds at the trust boundary: 100 mappings x 10 transforms, names no longer than a header can be.
-const name = z.string().min(1).max(200);
+const name = z.string().min(1).max(200).refine(wellFormed, "Must be valid text without NUL characters");
 const transform = z.discriminatedUnion("type", [
   z.strictObject({ type: z.enum(["TRIM", "LOWERCASE", "UPPERCASE", "STRING_TO_NUMBER", "STRING_TO_BOOLEAN"]) }),
   z.strictObject({ type: z.literal("PARSE_DATE"), format: z.enum(["YYYY-MM-DD", "MM/DD/YYYY", "DD/MM/YYYY", "DD-MM-YYYY", "YYYY/MM/DD"]) }),

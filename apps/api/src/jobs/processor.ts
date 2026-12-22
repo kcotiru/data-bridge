@@ -12,7 +12,7 @@ const IMPORT_FAILED = "The import stopped before finishing. Retry it to continue
 /** BullMQ processor for the `imports` queue. */
 export function createProcessor(deps: JobDeps): (job: Job<ImportJobData>) => Promise<void> {
   return async (job) => {
-    if (job.name === "validate") return runValidation(job.data.importId, deps);
+    if (job.name === "validate") return runValidation(job.data.importId, deps, job.data.seq);
     if (job.name === "run") return runImport(job.data.importId, deps);
     throw new Error(`Unknown job "${job.name}"`);
   };

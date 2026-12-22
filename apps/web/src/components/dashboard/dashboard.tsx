@@ -117,7 +117,7 @@ function DailyTable({ days }: { days: Day[] }) {
   );
 }
 
-/** Brief section 4: stacked bars per UTC day (shadcn chart, lazy), legend, summary and daily table. */
+/** Brief section 4: stacked bars per day in the browser's time zone (shadcn chart, lazy), legend, summary and daily table. */
 export function ActivityChart({ activity, newHref }: { activity: Day[] | undefined; newHref: string }) {
   const titleId = useId();
   const empty = activity?.every((d) => seriesKeys.every((k) => d[k] === 0));
@@ -127,7 +127,7 @@ export function ActivityChart({ activity, newHref }: { activity: Day[] | undefin
         <CardTitle id={titleId} {...heading}>
           Imports per day
         </CardTitle>
-        <CardDescription>Last 30 days, by UTC date</CardDescription>
+        <CardDescription>Last 30 days</CardDescription>
       </CardHeader>
       <CardContent>
         {empty ? (

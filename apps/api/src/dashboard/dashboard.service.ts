@@ -12,7 +12,7 @@ type ActivityRow = Counts & { date: string };
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async get(org: OrgContext) {
+  async get(org: OrgContext, tz: string) {
     const statuses = [...HISTORY_STATUSES];
     const [[totals], activity, recent] = await Promise.all([
       this.prisma.$queryRaw<TotalsRow[]>`
@@ -25,11 +25,12 @@ export class DashboardService {
           COALESCE(SUM("processedRows"), 0)::bigint AS "recordsProcessed"
         FROM "Import"
         WHERE "orgId" = ${org.orgId} AND status = ANY(${statuses}::"ImportStatus"[])`,
-      // UTC days by createdAt (like the history date filters): 30 days ending today, oldest first, empty days zero.
+      // Days in tz (validated against the zone list) by createdAt, like the history date filters: 30 days ending
+      // today, oldest first, empty days zero. The window bound is computed once and compared to the raw createdAt.
       this.prisma.$queryRaw<ActivityRow[]>`
-        WITH days AS (SELECT (now() AT TIME ZONE 'UTC')::date - n AS day FROM generate_series(29, 0, -1) AS n),
+        WITH days AS (SELECT (now() AT TIME ZONE ${tz})::date - n AS day FROM generate_series(29, 0, -1) AS n),
         counts AS (
-          SELECT ("createdAt" AT TIME ZONE 'UTC')::date AS day,
+          SELECT ("createdAt" AT TIME ZONE ${tz})::date AS day,
             COUNT(*) FILTER (WHERE status = 'COMPLETED') AS completed,
             COUNT(*) FILTER (WHERE status = 'COMPLETED_WITH_ERRORS') AS "completedWithErrors",
             COUNT(*) FILTER (WHERE status = 'FAILED') AS failed,
@@ -38,7 +39,7 @@ export class DashboardService {
           FROM "Import"
           WHERE "orgId" = ${org.orgId}
             AND status = ANY(${statuses}::"ImportStatus"[])
-            AND "createdAt" >= ((now() AT TIME ZONE 'UTC')::date - 29)::timestamp AT TIME ZONE 'UTC'
+            AND "createdAt" >= ((now() AT TIME ZONE ${tz})::date - 29)::timestamp AT TIME ZONE ${tz}
           GROUP BY 1
         )
         SELECT to_char(d.day, 'YYYY-MM-DD') AS date,

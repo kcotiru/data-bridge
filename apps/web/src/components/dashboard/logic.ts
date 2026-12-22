@@ -2,7 +2,7 @@ import { countOf, formatCount } from "../../lib/field-types"; // relative: vites
 import type { ImportListItem } from "../imports/history";
 
 type Counts = { completed: number; completedWithErrors: number; failed: number; cancelled: number; inProgress: number };
-/** One UTC day of `GET /dashboard` activity (apps/api dashboard.service.ts): always 30, oldest first, empty days zero. */
+/** One day (in the `tz` the page sends) of `GET /dashboard` activity (apps/api dashboard.service.ts): always 30, oldest first, empty days zero. */
 export type Day = Counts & { date: string };
 export type Dashboard = {
   totals: Counts & { total: number; recordsProcessed: number };
@@ -25,7 +25,7 @@ const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumF
 export const formatStat = (n: number) => (n < 1_000_000 ? { text: formatCount(n), full: null } : { text: compact.format(n), full: formatCount(n) });
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
-/** "17 Nov" for a YYYY-MM-DD UTC day. */
+/** "17 Nov" for a YYYY-MM-DD day. A bare date parses as UTC midnight, so it is formatted in UTC to keep the day. */
 export const formatDay = (date: string) => dayFormat.format(new Date(date));
 
 const sum = (days: Day[], key: keyof Counts) => days.reduce((n, d) => n + d[key], 0);

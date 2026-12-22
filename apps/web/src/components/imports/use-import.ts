@@ -16,6 +16,7 @@ export type Import = {
   id: string;
   datasetId: string;
   datasetName: string;
+  createdBy: { name: string };
   fileName: string;
   fileSize: number;
   headers: string[];

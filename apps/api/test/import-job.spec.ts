@@ -105,9 +105,10 @@ describe("import job, confirm, cancel, retry", () => {
   /** PUT the dataset's fields with `name` changed to `type`. */
   async function retypeName(owner: { agent: TestAgent; orgId: string; datasetId: string }, type: string) {
     const dsUrl = `/api/orgs/${owner.orgId}/datasets/${owner.datasetId}`;
-    const current = (await owner.agent.get(dsUrl).expect(200)).body.fields as { id: string; key: string; label: string; type: string; required: boolean; unique: boolean }[];
+    const ds = (await owner.agent.get(dsUrl).expect(200)).body;
+    const current = ds.fields as { id: string; key: string; label: string; type: string; required: boolean; unique: boolean }[];
     const next = current.map(({ id, key, label, type: ty, required, unique }) => ({ id, key, label, required, unique, type: key === "name" ? type : ty }));
-    return owner.agent.put(`${dsUrl}/fields`).send({ fields: next });
+    return owner.agent.put(`${dsUrl}/fields`).send({ fields: next, version: ds.version });
   }
 
   it("imports valid rows and records final counts (through the processor)", async () => {
@@ -347,9 +348,10 @@ describe("import job, confirm, cancel, retry", () => {
     const owner = await dataset();
     const { url } = await validated(owner);
     const dsUrl = `/api/orgs/${owner.orgId}/datasets/${owner.datasetId}`;
-    const current = (await owner.agent.get(dsUrl).expect(200)).body.fields as { id: string; key: string; label: string; type: string; required: boolean; unique: boolean }[];
+    const ds = (await owner.agent.get(dsUrl).expect(200)).body;
+    const current = ds.fields as { id: string; key: string; label: string; type: string; required: boolean; unique: boolean }[];
     const next = current.map(({ id, key, label, type, required, unique }) => ({ id, key, label, required, unique, type: key === "name" ? "NUMBER" : type }));
-    expect((await owner.agent.put(`${dsUrl}/fields`).send({ fields: next }).expect(409)).body.code).toBe("SCHEMA_LOCKED");
+    expect((await owner.agent.put(`${dsUrl}/fields`).send({ fields: next, version: ds.version }).expect(409)).body.code).toBe("SCHEMA_LOCKED");
     await owner.agent.post(`${url}/confirm`).expect(202);
   });
 

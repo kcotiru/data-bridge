@@ -39,7 +39,7 @@ describe("auth", () => {
       .send({ email: "c@example.com", password: "short", name: "C" })
       .expect(400);
     expect(short.body.code).toBe("VALIDATION_FAILED");
-    expect(Array.isArray(short.body.details)).toBe(true);
+    expect(short.body.details).toEqual({ issues: [{ path: "password", message: expect.any(String), code: "too_small" }] });
     const extra = await http()
       .post("/api/auth/register")
       .send({ email: "c@example.com", password: "password123", name: "C", isAdmin: true })

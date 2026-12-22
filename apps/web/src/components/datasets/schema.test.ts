@@ -5,6 +5,8 @@ import {
   type Dataset,
   datasetFormSchema,
   type DatasetFormValues,
+  detailsBody,
+  draftConflict,
   fieldsBody,
   firstErrorMessage,
   lockOf,
@@ -12,8 +14,11 @@ import {
   rowControls,
   schemaLockCopy,
   serverErrors,
+  STALE_COPY,
+  staleError,
   toFormValues,
 } from "./schema";
+import { ApiError } from "../../lib/api";
 
 describe("lockOf", () => {
   it.each<[boolean, boolean, string]>([
@@ -63,7 +68,7 @@ describe("schemaLockCopy", () => {
     expect(schemaLockCopy({ reason })).toMatch(new RegExp(`^${start.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   });
 
-  it.each([undefined, null, {}, { reason: "SOMETHING_NEW" }, [{ path: [] }]])("falls back for %j", (details) => {
+  it.each([undefined, null, {}, { reason: "SOMETHING_NEW" }, { issues: [{ path: "", message: "x", code: "custom" }] }])("falls back for %j", (details) => {
     expect(schemaLockCopy(details)).toBe("The fields can't be changed right now. Discard your field changes to see what's locked.");
   });
 });
@@ -115,11 +120,13 @@ describe("datasetFormSchema", () => {
 describe("serverErrors", () => {
   it("maps name, description and row paths to the client copy", () => {
     expect(
-      serverErrors([
-        { path: ["name"], code: "too_big" },
-        { path: ["fields", 3, "key"], code: "invalid_format" },
-        { path: ["fields", 0, "label"], code: "too_small" },
-      ]),
+      serverErrors({
+        issues: [
+          { path: "name", message: "x", code: "too_big" },
+          { path: "fields.3.key", message: "x", code: "invalid_format" },
+          { path: "fields.0.label", message: "x", code: "too_small" },
+        ],
+      }),
     ).toEqual({
       fields: [
         ["name", "Name can be up to 100 characters."],
@@ -131,7 +138,12 @@ describe("serverErrors", () => {
   });
 
   it("flags any other path for the Alert", () => {
-    expect(serverErrors([{ path: ["fields"], code: "custom" }])).toEqual({ fields: [], other: true });
+    expect(serverErrors({ issues: [{ path: "fields", message: "x", code: "custom" }] })).toEqual({ fields: [], other: true });
+    expect(serverErrors({ issues: [{ path: "fields.x.key", message: "x", code: "custom" }] })).toEqual({ fields: [], other: true });
+  });
+
+  it("has no field errors for a reason-only 400", () => {
+    expect(serverErrors({ reason: "UNKNOWN_FIELD_ID" })).toEqual({ fields: [], other: false });
   });
 });
 
@@ -141,6 +153,7 @@ const dataset = (over: Partial<Dataset> = {}): Dataset => ({
   description: null,
   createdAt: "2026-12-01T00:00:00Z",
   updatedAt: "2026-12-01T00:00:00Z",
+  version: 0,
   recordCount: 0,
   fields: [
     { id: "f1", key: "email", label: "Email", type: "EMAIL", required: true, unique: true, position: 0 },
@@ -167,6 +180,58 @@ describe("toFormValues and fieldsBody", () => {
       { key: "new_one", label: "Email", type: "EMAIL", required: true, unique: true },
     ]);
     expect(body[1]).not.toHaveProperty("id");
+  });
+});
+
+describe("detailsBody", () => {
+  const base = toFormValues(dataset());
+
+  it("sends only the edited details, with the version the edit is based on", () => {
+    const raw = { ...base, name: " Clients " };
+    expect(detailsBody(raw, { ...raw, name: "Clients" }, base, 4)).toEqual({ name: "Clients", version: 4 });
+  });
+
+  it("sends a cleared description as null", () => {
+    const raw = { ...base, description: "" };
+    expect(detailsBody(raw, raw, { ...base, description: "Old" }, 0)).toEqual({ description: null, version: 0 });
+  });
+});
+
+describe("draftConflict", () => {
+  const saved = toFormValues(dataset());
+  const relabel = (v: DatasetFormValues, label: string) => ({ ...v, fields: v.fields.map((f, i) => (i === 0 ? { ...f, label } : f)) });
+
+  it("flags a part both sides changed to different values", () => {
+    expect(draftConflict({ ...saved, name: "Mine" }, saved, { ...saved, name: "Theirs" })).toBe(true);
+    expect(draftConflict({ ...saved, description: "Mine" }, saved, { ...saved, description: "Theirs" })).toBe(true);
+    expect(draftConflict(relabel(saved, "Mine"), saved, relabel(saved, "Theirs"))).toBe(true);
+  });
+
+  it("is quiet when the sides changed different parts", () => {
+    expect(draftConflict({ ...saved, name: "Mine" }, saved, { ...saved, description: "Theirs" })).toBe(false);
+    expect(draftConflict(relabel(saved, "Mine"), saved, { ...saved, name: "Theirs" })).toBe(false);
+  });
+
+  it("is quiet when both sides made the same change", () => {
+    expect(draftConflict({ ...saved, name: "Same" }, saved, { ...saved, name: "Same" })).toBe(false);
+  });
+});
+
+describe("staleError", () => {
+  it("offers Reload for a 409 STALE_DATASET", () => {
+    expect(staleError(new ApiError(409, "STALE_DATASET", "x"))).toEqual({ message: STALE_COPY, reload: true });
+    expect(STALE_COPY).toBe("Someone else saved changes to this dataset.");
+  });
+
+  it("keeps the partial-save prefix", () => {
+    expect(staleError(new ApiError(409, "STALE_DATASET", "x"), "The fields were saved. ")?.message).toBe(
+      "The fields were saved. Someone else saved changes to this dataset.",
+    );
+  });
+
+  it("is null for any other error", () => {
+    expect(staleError(new ApiError(409, "SCHEMA_LOCKED", "x"))).toBeNull();
+    expect(staleError(new Error("x"))).toBeNull();
   });
 });
 

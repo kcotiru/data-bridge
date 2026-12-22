@@ -40,25 +40,47 @@ const DRAFT_STAGE: ImportStatus[] = ["DRAFT", "VALIDATING", "VALIDATED"];
 /** Statuses import history shows: confirmed imports only (spec section 7). */
 export const HISTORY_STATUSES = ["PENDING", "PROCESSING", "COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELLED"] as const;
 const ERROR_PAGE = 1000;
-const DAY_MS = 86_400_000;
 const MAX_DOWNLOADS_PER_USER = 2;
 const errorSelect = { rowNumber: true, sourceColumn: true, fieldKey: true, errorType: true, message: true } as const;
 
 // ponytail: offset paging capped at page 10,000; keyset on (createdAt DESC, id) if deep paging is needed.
 const page = z.coerce.number().int().min(1).max(10_000).default(1);
 const pageSize = (dflt: number) => z.coerce.number().int().min(1).max(100).default(dflt);
-const day = z.iso.date(); // UTC day bounds
+const day = z.iso.date(); // a day in tz
+const ZONES = new Set([...Intl.supportedValuesOf("timeZone"), "UTC"]);
+// Node's list has only the CLDR names (Asia/Calcutta, not Asia/Kolkata), so a zone is canonicalized first.
+// An offset such as "+05:30" canonicalizes to itself and stays out (Postgres would invert its sign).
+const canonicalZone = (s: string) => {
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: s }).resolvedOptions().timeZone;
+  } catch {
+    return "";
+  }
+};
+/** IANA zone for day bounds and grouping; canonical and on this list, so it is safe to pass to AT TIME ZONE. */
+export const tz = z
+  .string()
+  .transform(canonicalZone)
+  .refine((s) => ZONES.has(s), "Unknown time zone")
+  .default("UTC");
+/** With mine=1 history also lists the caller's own drafts (My drafts); never anyone else's. */
+const MY_DRAFTS = ["DRAFT", "VALIDATED"] as const;
 export const historyQuery = z
   .strictObject({
     // A repeated ?status= arrives as an array, a single one as a string.
-    status: z.preprocess((v) => (typeof v === "string" ? [v] : v), z.array(z.enum(HISTORY_STATUSES)).min(1).max(HISTORY_STATUSES.length)).optional(),
+    status: z
+      .preprocess((v) => (typeof v === "string" ? [v] : v), z.array(z.enum([...HISTORY_STATUSES, ...MY_DRAFTS])).min(1).max(HISTORY_STATUSES.length + 2))
+      .optional(),
+    mine: z.literal("1").optional(),
     datasetId: z.uuid().optional(),
     from: day.optional(),
     to: day.optional(),
+    tz,
     page,
     pageSize: pageSize(20),
   })
-  .refine((q) => !q.from || !q.to || q.from <= q.to, "from must not be after to");
+  .refine((q) => !q.from || !q.to || q.from <= q.to, "from must not be after to")
+  .refine((q) => q.mine || !q.status?.some((s) => s === "DRAFT" || s === "VALIDATED"), { message: "Drafts are listed with mine=1 only", path: ["status"] });
 export const errorsQuery = z.strictObject({ errorType: z.enum(ErrorType).optional(), page, pageSize: pageSize(50) });
 export type HistoryQuery = z.infer<typeof historyQuery>;
 export type ErrorsQuery = z.infer<typeof errorsQuery>;
@@ -122,7 +144,7 @@ export class ImportsService {
   private async receive(org: OrgContext, userId: string, req: Request) {
     const { datasetId, fileName, file, finished } = await readUpload(req);
     if (!datasetIdSchema.safeParse(datasetId).success) {
-      throw new BadRequestException({ code: "VALIDATION_FAILED", message: "datasetId must be a UUID" });
+      throw new BadRequestException({ code: "VALIDATION_FAILED", message: "datasetId must be a UUID", details: { reason: "INVALID_DATASET_ID" } });
     }
     const ds = await this.prisma.dataset.findFirst({
       where: { id: datasetId, orgId: org.orgId },
@@ -251,7 +273,7 @@ export class ImportsService {
    * are allowed while DRAFT, so it can be stale. The status-guarded update settles a double click.
    */
   async validate(org: OrgContext, id: string) {
-    await this.prisma.$transaction(async (tx) => {
+    const seq = await this.prisma.$transaction(async (tx) => {
       const imp = await tx.import.findFirst({ where: { id, orgId: org.orgId }, select: { status: true, fileKey: true, headers: true, config: true, datasetId: true } });
       if (!imp) throw importNotFound();
       if (imp.status !== "DRAFT" || imp.fileKey === "") throw invalidState();
@@ -262,15 +284,19 @@ export class ImportsService {
         ? validateConfig(cfg.data, imp.headers, fields)
         : [imp.config === null ? "Save a mapping before validating" : "The saved mapping is no longer valid; save it again"];
       if (problems.length > 0) throw new BadRequestException({ code: "INVALID_CONFIG", message: "The mapping has problems", details: problems });
-      const { count } = await tx.import.updateMany({
+      // importRunSeq counts every validate and run attempt: the job carries it, so an orphan job from an earlier
+      // attempt (an enqueue that timed out but landed) sees a newer seq and exits.
+      const [updated] = await tx.import.updateManyAndReturn({
         where: { id, orgId: org.orgId, status: "DRAFT" },
-        data: { status: "VALIDATING", lastError: null, validRows: 0, invalidRows: 0, processedRows: 0, validatedAt: null },
+        data: { status: "VALIDATING", lastError: null, validRows: 0, invalidRows: 0, processedRows: 0, validatedAt: null, importRunSeq: { increment: 1 } },
+        select: { importRunSeq: true },
       });
-      if (count === 0) throw invalidState();
+      if (!updated) throw invalidState();
+      return updated.importRunSeq;
     });
     // After commit, so the worker never sees an uncommitted VALIDATING.
     try {
-      await this.queue.enqueueValidate(id);
+      await this.queue.enqueueValidate(id, seq);
     } catch (e) {
       this.log.error(`Could not enqueue validation for import ${id}`, e instanceof Error ? e.stack : e);
       await this.prisma.import.updateMany({
@@ -322,13 +348,24 @@ export class ImportsService {
     return { id, status: "PROCESSING" as const };
   }
 
-  /** Spec section 9 "Results": confirmed imports only. Two queries (page and count) on Import(orgId, status, createdAt). */
+  /**
+   * Spec section 9 "Results": confirmed imports, plus the caller's own drafts with mine=1. Two queries (page and
+   * count) on Import(orgId, status, createdAt). Day bounds are computed in tz by Postgres (DST-correct) and compared
+   * against the raw createdAt, so the index still applies.
+   */
   async history(org: OrgContext, q: HistoryQuery) {
+    let bounds: { gte?: Date; lt?: Date } = {};
+    if (q.from || q.to) {
+      const [b] = await this.prisma.$queryRaw<{ gte: Date | null; lt: Date | null }[]>`
+        SELECT (${q.from ?? null}::date::timestamp AT TIME ZONE ${q.tz}) AS gte, ((${q.to ?? null}::date + 1)::timestamp AT TIME ZONE ${q.tz}) AS lt`;
+      bounds = { gte: b.gte ?? undefined, lt: b.lt ?? undefined };
+    }
     const where: Prisma.ImportWhereInput = {
       orgId: org.orgId,
       status: { in: q.status ?? [...HISTORY_STATUSES] },
+      createdById: q.mine ? org.userId : undefined,
       datasetId: q.datasetId,
-      createdAt: { gte: q.from ? new Date(q.from) : undefined, lt: q.to ? new Date(Date.parse(q.to) + DAY_MS) : undefined },
+      createdAt: bounds,
     };
     const [rows, total] = await Promise.all([
       this.prisma.import.findMany({
@@ -349,7 +386,7 @@ export class ImportsService {
     const imp = await this.prisma.import.findFirst({
       where: { id, orgId: org.orgId },
       omit: { fileKey: true },
-      include: { dataset: { select: { name: true } } },
+      include: { dataset: { select: { name: true } }, createdBy: { select: { name: true } } },
     });
     if (!imp) throw importNotFound();
     const { dataset, ...rest } = imp;
@@ -490,8 +527,20 @@ export class ImportsService {
    * up after itself when its final update finds the row gone). A failed S3 delete is logged, not fatal.
    */
   async remove(org: OrgContext, id: string) {
-    const { count } = await this.prisma.import.deleteMany({ where: { id, orgId: org.orgId, status: { in: DRAFT_STAGE } } });
-    if (count === 0) {
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      const imp = await tx.import
+        .delete({ where: { id, orgId: org.orgId, status: { in: DRAFT_STAGE } }, select: { fileName: true } })
+        .catch((e) => {
+          if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2025") return null;
+          throw e;
+        });
+      if (!imp) return false;
+      await tx.auditEvent.create({
+        data: { orgId: org.orgId, actorId: org.userId, action: "import.draft_deleted", targetType: "import", targetId: id, meta: { fileName: imp.fileName } },
+      });
+      return true;
+    });
+    if (!deleted) {
       await this.owned(org, id);
       throw invalidState();
     }

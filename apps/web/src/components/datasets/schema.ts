@@ -1,6 +1,7 @@
 // Pure dataset form logic (brief sections 2 and 3), kept free of React so vitest can run it.
 import type { FieldErrors } from "react-hook-form";
 import { z } from "zod/mini";
+import { isApiError } from "../../lib/api"; // relative: vitest has no "@/" alias
 import type { FieldType } from "../../lib/field-types";
 import type { ImportStatus } from "../imports/import-status-badge";
 
@@ -11,6 +12,8 @@ export type Dataset = {
   id: string;
   name: string;
   description: string | null;
+  /** Bumped by every PATCH and fields PUT; both send back the one they're based on (409 STALE_DATASET if it moved). */
+  version: number;
   createdAt: string;
   updatedAt: string;
   recordCount: number;
@@ -71,6 +74,19 @@ export const toFormValues = (ds: Dataset): DatasetFormValues => ({
 export const fieldsBody = (rows: FieldRow[]) =>
   rows.map(({ fieldId, ...f }) => (fieldId ? { id: fieldId, ...f } : f));
 
+/** The PATCH body: only the edited details (`raw` against `base`, values from the parsed `v`), plus the version they're based on. */
+export function detailsBody(raw: DatasetFormValues, v: DatasetFormValues, base: DatasetFormValues, version: number) {
+  const body: { name?: string; description?: string | null; version: number } = { version };
+  if (raw.name !== base.name) body.name = v.name;
+  if (raw.description !== base.description) body.description = v.description || null;
+  return body;
+}
+
+export const STALE_COPY = "Someone else saved changes to this dataset.";
+/** A save based on an older version of the dataset: the Alert offers Reload (refreshDraft) instead of the generic copy. */
+export const staleError = (err: unknown, prefix = "") =>
+  isApiError(err, 409, "STALE_DATASET") ? { message: prefix + STALE_COPY, reload: true as const } : null;
+
 const sameRow = (a: FieldRow, b: FieldRow) =>
   a.fieldId === b.fieldId && a.label === b.label && a.key === b.key && a.type === b.type && a.required === b.required && a.unique === b.unique;
 /** What differs from the saved baseline: decides the dirty state and which of PUT and PATCH a save sends. */
@@ -91,6 +107,15 @@ export function refreshDraft(current: DatasetFormValues, saved: DatasetFormValue
     description: current.description !== saved.description ? current.description : next.description,
     fields: changes(current, saved).fields ? current.fields : next.fields,
   };
+}
+
+/**
+ * A part (name, description, fields) that both the draft and an incoming refetch changed from the saved
+ * baseline, to different values. refreshDraft keeps the draft's, so a save would overwrite the other edit.
+ */
+export function draftConflict(current: DatasetFormValues, saved: DatasetFormValues, next: DatasetFormValues): boolean {
+  const both = (k: "name" | "description") => current[k] !== saved[k] && next[k] !== saved[k] && next[k] !== current[k];
+  return both("name") || both("description") || (changes(current, saved).fields && changes(next, saved).fields && changes(next, current).fields);
 }
 
 export type Lock = "none" | "records" | "import";
@@ -148,15 +173,20 @@ export function firstErrorMessage(errors: FieldErrors<DatasetFormValues>): strin
 }
 
 export type ErrorPath = "name" | "description" | `fields.${number}.key` | `fields.${number}.label`;
-/** A 400's zod issues as form errors. `other`: a path the form can't show (duplicate keys, count), for the Alert. */
+/**
+ * A 400's zod issues (`details.issues`, dotted paths like "fields.0.key") as form errors. `other`: a path the
+ * form can't show (duplicate keys, count), for the Alert. A `{ reason }` 400 has no issues.
+ */
 export function serverErrors(details: unknown): { fields: [ErrorPath, string][]; other: boolean } {
   const fields: [ErrorPath, string][] = [];
   let other = false;
-  for (const issue of Array.isArray(details) ? (details as { path?: unknown[]; code?: string }[]) : []) {
-    const [a, i, b] = issue.path ?? [];
+  const issues = (details as { issues?: unknown } | null | undefined)?.issues;
+  for (const issue of Array.isArray(issues) ? (issues as { path?: string; code?: string }[]) : []) {
+    const parts = String(issue.path ?? "").split(".");
+    const [a, i, b] = parts;
     const code = issue.code ?? "";
-    if ((a === "name" || a === "description") && issue.path?.length === 1) fields.push([a, copy[a](code)]);
-    else if (a === "fields" && typeof i === "number" && (b === "key" || b === "label")) fields.push([`fields.${i}.${b}`, copy[b](code)]);
+    if ((a === "name" || a === "description") && parts.length === 1) fields.push([a, copy[a](code)]);
+    else if (a === "fields" && /^\d+$/.test(i) && (b === "key" || b === "label") && parts.length === 3) fields.push([`fields.${Number(i)}.${b}`, copy[b](code)]);
     else other = true;
   }
   return { fields, other };

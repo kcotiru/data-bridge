@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasFilters, historySearch, importActions, parseHistoryFilters } from "./logic";
+import { durationLabel, hasFilters, historyApiSearch, historySearch, importActions, importHref, parseHistoryFilters } from "./logic";
 
 const parse = (qs: string) => parseHistoryFilters(new URLSearchParams(qs));
 const ID = "0b9f4c1e-7a2d-4e8b-9c3f-5d6a7b8c9d0e";
@@ -12,11 +12,17 @@ describe("parseHistoryFilters", () => {
       from: "2026-12-01",
       to: "2026-12-08",
       page: 3,
+      mine: false,
     });
   });
 
+  it("reads My drafts and drops the history statuses it replaces", () => {
+    expect(parse("mine=1&status=FAILED")).toMatchObject({ mine: true, status: [] });
+    expect(parse("mine=true")).toMatchObject({ mine: false });
+  });
+
   it("defaults to no filters on page 1", () => {
-    expect(parse("")).toEqual({ status: [], datasetId: null, from: null, to: null, page: 1 });
+    expect(parse("")).toEqual({ status: [], mine: false, datasetId: null, from: null, to: null, page: 1 });
   });
 
   it.each([
@@ -49,9 +55,41 @@ describe("historySearch", () => {
   });
 });
 
+describe("historyApiSearch", () => {
+  it("sends the browser's time zone for the day bounds", () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(historyApiSearch(parse("from=2026-12-01")).get("tz")).toBe(zone);
+    expect(historyApiSearch(parse("from=2026-12-01"), "Asia/Kolkata").toString()).toBe("from=2026-12-01&tz=Asia%2FKolkata");
+  });
+
+  it("asks for the caller's drafts under My drafts", () => {
+    expect(historyApiSearch(parse("mine=1&page=2"), "UTC").toString()).toBe("mine=1&page=2&status=DRAFT&status=VALIDATED&tz=UTC");
+  });
+});
+
+describe("importHref", () => {
+  it.each([
+    ["DRAFT", "/orgs/o1/imports/new?importId=i%201"],
+    ["VALIDATING", "/orgs/o1/imports/new?importId=i%201"],
+    ["VALIDATED", "/orgs/o1/imports/new?importId=i%201"],
+    ["PENDING", "/orgs/o1/imports/i%201"],
+    ["COMPLETED", "/orgs/o1/imports/i%201"],
+  ] as const)("%s", (status, href) => expect(importHref("o1", { id: "i 1", status })).toBe(href));
+});
+
+describe("durationLabel", () => {
+  const at = { startedAt: "2026-12-08T10:00:00Z", finishedAt: null };
+  it.each<[string, Parameters<typeof durationLabel>[0], string]>([
+    ["not started", { status: "PENDING", startedAt: null, finishedAt: null }, "Not started"],
+    ["queued again after a retry", { status: "PENDING", ...at }, "Queued for retry"],
+    ["processing", { status: "PROCESSING", ...at }, "Still running"],
+    ["finished", { status: "COMPLETED", ...at, finishedAt: "2026-12-08T10:00:42Z" }, "42 s"],
+  ])("%s", (_, imp, label) => expect(durationLabel(imp)).toBe(label));
+});
+
 describe("hasFilters", () => {
   it("ignores the page", () => expect(hasFilters(parse("page=3"))).toBe(false));
-  it.each(["status=FAILED", `datasetId=${ID}`, "from=2026-12-01", "to=2026-12-01"])("%s counts", (qs) =>
+  it.each(["status=FAILED", "mine=1", `datasetId=${ID}`, "from=2026-12-01", "to=2026-12-01"])("%s counts", (qs) =>
     expect(hasFilters(parse(qs))).toBe(true),
   );
 });

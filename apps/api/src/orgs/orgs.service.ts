@@ -69,6 +69,9 @@ export class OrgsService {
         data: { role },
         select: memberSelect,
       });
+      await tx.auditEvent.create({
+        data: { orgId: org.orgId, actorId, action: "member.role_changed", targetType: "member", targetId, meta: { oldRole: target.role, newRole: role } },
+      });
       return toMember(m);
     });
   }
@@ -85,6 +88,9 @@ export class OrgsService {
       if (target.role === "OWNER") await this.assertNotLastOwner(tx, org.orgId);
       await tx.membership.delete({ where: { userId_orgId: { userId: targetId, orgId: org.orgId } } });
       await tx.user.updateMany({ where: { id: targetId, lastOrgId: org.orgId }, data: { lastOrgId: null } });
+      await tx.auditEvent.create({
+        data: { orgId: org.orgId, actorId, action: "member.removed", targetType: "member", targetId, meta: { role: target.role } },
+      });
     });
   }
 

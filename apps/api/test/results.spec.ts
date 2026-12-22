@@ -13,7 +13,7 @@ import { runImport } from "../src/jobs/import.job";
 import { runValidation } from "../src/jobs/validation.job";
 import { StorageService } from "../src/storage/storage.service";
 import { createTestApp } from "./helpers/app";
-import { registerUser, type TestAgent } from "./helpers/auth";
+import { addMember, registerUser, type TestAgent } from "./helpers/auth";
 import { resetDb } from "./helpers/db";
 import { listKeys } from "./helpers/s3";
 
@@ -228,6 +228,49 @@ describe("import results: history, detail, errors, failed-rows CSV, delete", () 
     });
   });
 
+  describe("GET history: mine=1 and tz", () => {
+    it("mine=1 lists the caller's own drafts only; without it drafts stay hidden", async () => {
+      const a = await dataset();
+      const b = await registerUser(t.app);
+      await addMember(t.prisma, a.orgId, b.user.id, "MEMBER");
+      const mine = await seed(a, "DRAFT", "2026-04-01T00:00:00Z");
+      const mineValidated = await seed(a, "VALIDATED", "2026-04-02T00:00:00Z");
+      const done = await seed(a, "COMPLETED", "2026-04-03T00:00:00Z");
+      const theirs = await t.prisma.import.create({
+        data: { orgId: a.orgId, datasetId: a.datasetId, createdById: b.user.id, fileKey: "k", fileName: "b.csv", fileSize: 1, headers: ["a"], rowCount: 1, status: "VALIDATED" },
+      });
+      const base = `/api/orgs/${a.orgId}/imports`;
+      const ids = async (agent: TestAgent, q: string) => (await agent.get(`${base}?${q}`).expect(200)).body.items.map((i: { id: string }) => i.id).sort();
+
+      expect(await ids(a.agent, "mine=1&status=DRAFT&status=VALIDATED")).toEqual([mine.id, mineValidated.id].sort());
+      expect(await ids(b.agent, "mine=1&status=DRAFT&status=VALIDATED")).toEqual([theirs.id]);
+      expect(await ids(a.agent, "mine=1")).toEqual([done.id]);
+      expect(await ids(a.agent, "")).toEqual([done.id]);
+      for (const q of ["status=DRAFT", "status=VALIDATED", "mine=0&status=DRAFT", "mine=1&status=VALIDATING"]) {
+        expect((await a.agent.get(`${base}?${q}`)).status, q).toBe(400);
+      }
+    });
+
+    it("tz moves the day bounds: 23:30 UTC on 2026-02-01 is 2026-02-02 in Asia/Tokyo", async () => {
+      const owner = await dataset();
+      const late = await seed(owner, "COMPLETED", "2026-02-01T23:30:00Z");
+      const base = `/api/orgs/${owner.orgId}/imports`;
+      const ids = async (q: string) => (await owner.agent.get(`${base}?${q}`).expect(200)).body.items.map((i: { id: string }) => i.id);
+      expect(await ids("from=2026-02-01&to=2026-02-01")).toEqual([late.id]);
+      expect(await ids("from=2026-02-01&to=2026-02-01&tz=UTC")).toEqual([late.id]);
+      expect(await ids("from=2026-02-01&to=2026-02-01&tz=Asia%2FTokyo")).toEqual([]);
+      expect(await ids("from=2026-02-02&to=2026-02-02&tz=Asia%2FTokyo")).toEqual([late.id]);
+      // Browsers send current IANA names that Node's list only has under their old alias (Asia/Calcutta).
+      expect(await ids("from=2026-02-02&to=2026-02-02&tz=Asia%2FKolkata")).toEqual([late.id]);
+      expect(await ids("from=2026-02-01&to=2026-02-01&tz=Etc%2FUTC")).toEqual([late.id]);
+      for (const tz of ["Mars%2FOlympus", "", "utc%3B%20DROP", "%2B05%3A30"]) {
+        const res = await owner.agent.get(`${base}?tz=${tz}`);
+        expect(res.status, tz).toBe(400);
+        expect(res.body.code).toBe("VALIDATION_FAILED");
+      }
+    });
+  });
+
   describe("GET detail", () => {
     it("returns the import with datasetName and without the storage key", async () => {
       const owner = await dataset();
@@ -247,6 +290,7 @@ describe("import results: history, detail, errors, failed-rows CSV, delete", () 
         lastError: null,
         cancelRequestedAt: null,
         config: mappings,
+        createdBy: { name: "Test User" },
       });
       expect(res.body.finishedAt).toEqual(expect.any(String));
       expect(res.body).not.toHaveProperty("fileKey");

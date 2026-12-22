@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { guardAction } from "@/components/unsaved-changes-guard";
 import { useLogout, type User as AuthUser } from "@/lib/auth";
 
 /** "Jane Doe" gives "JD"; with no usable name, the email's first letter. */
@@ -58,11 +59,13 @@ export function UserMenu({ user }: { user: AuthUser | undefined }) {
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() =>
-            logout.mutate(undefined, {
-              onSuccess: () => router.replace("/login"),
-              // The only error toast in the product: the menu has closed, so there is no inline place for it.
-              onError: () => toast.error("Couldn't log out. Check your connection and try again."),
-            })
+            guardAction(() =>
+              logout.mutate(undefined, {
+                onSuccess: () => router.replace("/login"),
+                // The only error toast in the product: the menu has closed, so there is no inline place for it.
+                onError: () => toast.error("Couldn't log out. Check your connection and try again."),
+              }),
+            )
           }
         >
           <LogOut aria-hidden="true" />

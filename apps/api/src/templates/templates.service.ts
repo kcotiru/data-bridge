@@ -32,7 +32,13 @@ export class TemplatesService {
   }
 
   async remove(org: OrgContext, datasetId: string, id: string) {
-    const { count } = await this.prisma.mappingTemplate.deleteMany({ where: { id, orgId: org.orgId, datasetId } });
-    if (count === 0) throw notFound("Template");
+    await this.prisma.$transaction(async (tx) => {
+      const t = await tx.mappingTemplate.delete({ where: { id, orgId: org.orgId, datasetId }, select: { name: true } }).catch((e) => {
+        throw e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2025" ? notFound("Template") : e;
+      });
+      await tx.auditEvent.create({
+        data: { orgId: org.orgId, actorId: org.userId, action: "template.deleted", targetType: "template", targetId: id, meta: { name: t.name } },
+      });
+    });
   }
 }

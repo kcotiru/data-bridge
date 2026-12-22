@@ -103,10 +103,13 @@ describe("import drafts: config and preview", () => {
     ["extra key on a transform", { mappings: [{ fieldKey: "age", sourceColumn: "Age", transforms: [{ type: "TRIM", format: "YYYY-MM-DD" }] }] }],
     ["extra key on the config", { ...goodConfig, extra: true }],
     ["missing mappings", {}],
+    ["NUL in fieldKey", { mappings: [{ fieldKey: "a\u0000b", sourceColumn: null, transforms: [] }] }],
+    ["lone surrogate in sourceColumn", { mappings: [{ fieldKey: "email", sourceColumn: "E\uD800", transforms: [] }] }],
   ])("%s is 400 VALIDATION_FAILED", async (_, config) => {
     const { agent, url } = await draft();
     const res = await putConfig(agent, url, config).expect(400);
     expect(res.body.code).toBe("VALIDATION_FAILED");
+    expect(res.body.details).toEqual({ issues: expect.arrayContaining([{ path: expect.stringMatching(/^config/), message: expect.any(String), code: expect.any(String) }]) });
   });
 
   it("rejects extra keys on the body", async () => {
